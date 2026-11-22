@@ -28,6 +28,7 @@ members = [
     "crates/fmem-client",
     "crates/tasks",
     "crates/materialization-scan",
+    "crates/secret-patterns",
 ]
 
 [workspace.package]

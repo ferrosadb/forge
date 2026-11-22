@@ -4,76 +4,67 @@
 //! providers get redacted input — defense in depth and cheap to apply
 //! (FMEA F4 / threat T2).
 //!
-//! The regex set is intentionally conservative: we prefer false positives
-//! (over-redaction) to false negatives (secret leakage).
+//! The shapes come from the shared catalogue (`forge-secret-patterns`,
+//! entries with `uses: redact`), the same list ferrosa-memory's transcript
+//! scrub reads, plus a `key = value` rule (`GENERIC_SECRET`) built from the
+//! catalogue's secret-named keys. Conservative: over-redaction is preferred
+//! to leakage. Findings are merged before replacement, so each secret is
+//! replaced once and `redact(redact(x)) == redact(x)`.
 
 use regex::Regex;
 use std::sync::LazyLock;
 
-/// Pattern + label pairs for common secret shapes.
-fn pattern_set() -> Vec<(Regex, &'static str)> {
-    vec![
-        // AWS access key
-        (
-            Regex::new(r"(?i)AKIA[0-9A-Z]{16}").expect("valid regex"),
-            "AWS_ACCESS_KEY",
-        ),
-        // Generic API key = "KEY"
-        (
-            Regex::new(r#"(?i)(api[_-]?key|apikey|secret|token|password)\s*[:=]\s*["']?[A-Za-z0-9_\-]{16,}["']?"#)
-                .expect("valid regex"),
-            "GENERIC_SECRET",
-        ),
-        // OpenAI / Anthropic style
-        (
-            Regex::new(r"sk-[A-Za-z0-9_\-]{20,}").expect("valid regex"),
-            "SK_TOKEN",
-        ),
-        (
-            Regex::new(r"sk-ant-[A-Za-z0-9_\-]{20,}").expect("valid regex"),
-            "ANTHROPIC_TOKEN",
-        ),
-        // GitHub
-        (
-            Regex::new(r"gh[pousr]_[A-Za-z0-9]{36,}").expect("valid regex"),
-            "GITHUB_TOKEN",
-        ),
-        // Private key blocks
-        (
-            Regex::new(r"-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")
-                .expect("valid regex"),
-            "PRIVATE_KEY",
-        ),
-        // JWT-ish
-        (
-            Regex::new(r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}")
-                .expect("valid regex"),
-            "JWT_TOKEN",
-        ),
-        // Slack
-        (
-            Regex::new(r"xox[baprs]-[A-Za-z0-9-]{10,}").expect("valid regex"),
-            "SLACK_TOKEN",
-        ),
-    ]
-}
+static KEY_ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
+    // Built from the compiled-in catalogue; `the_catalogue_loads` in
+    // forge-secret-patterns proves it compiles.
+    Regex::new(&forge_secret_patterns::key_assignment_regex())
+        .expect("key assignment regex is valid")
+});
 
-static PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(pattern_set);
+/// Every secret span in `text` with its label, sorted and merged.
+fn spans(text: &str) -> Vec<(usize, usize, &'static str)> {
+    let mut found: Vec<(usize, usize, &'static str)> = Vec::new();
+    for c in forge_secret_patterns::patterns_for("redact") {
+        for caps in c.regex.captures_iter(text) {
+            let Some(m) = caps.name("s").or_else(|| caps.get(0)) else {
+                continue;
+            };
+            if c.pattern.admits(m.as_str()) {
+                found.push((m.start(), m.end(), c.pattern.id.as_str()));
+            }
+        }
+    }
+    found.extend(
+        KEY_ASSIGNMENT
+            .find_iter(text)
+            .map(|m| (m.start(), m.end(), "GENERIC_SECRET")),
+    );
+    found.sort_by_key(|&(start, end, _)| (start, std::cmp::Reverse(end)));
+    let mut merged: Vec<(usize, usize, &'static str)> = Vec::with_capacity(found.len());
+    for f in found {
+        match merged.last_mut() {
+            Some(last) if f.0 < last.1 => last.1 = last.1.max(f.1),
+            _ => merged.push(f),
+        }
+    }
+    merged
+}
 
 /// Redact secrets from a text snippet. Returns the redacted text and the
 /// number of replacements performed.
 pub fn redact(text: &str) -> (String, u32) {
-    let mut out = text.to_string();
-    let mut count: u32 = 0;
-    for (re, label) in PATTERNS.iter() {
-        let new_count = re.find_iter(&out).count();
-        if new_count > 0 {
-            let replacement = format!("<REDACTED:{label}>");
-            out = re.replace_all(&out, replacement.as_str()).to_string();
-            count = count.saturating_add(new_count as u32);
-        }
+    let found = spans(text);
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for &(start, end, label) in &found {
+        out.push_str(&text[copied..start]);
+        out.push_str("<REDACTED:");
+        out.push_str(label);
+        out.push('>');
+        copied = end;
     }
-    (out, count)
+    out.push_str(&text[copied..]);
+    (out, u32::try_from(found.len()).unwrap_or(u32::MAX))
 }
 
 #[cfg(test)]
@@ -97,9 +88,9 @@ mod tests {
 
     #[test]
     fn redacts_sk_tokens() {
-        // A bare sk-... with no "token:" prefix — SK_TOKEN pattern fires.
+        // A bare sk-... with no "token:" prefix — the OpenAI shape fires.
         let (out, _) = redact("value is sk-abcdef0123456789abcdef extra");
-        assert!(out.contains("<REDACTED:SK_TOKEN>"), "got: {out}");
+        assert!(out.contains("<REDACTED:OPENAI_KEY>"), "got: {out}");
     }
 
     #[test]
@@ -118,7 +109,8 @@ mod tests {
             "-----BEGIN RSA ",
             "PRIVATE KEY-----\nMIIE...\n-----END"
         ));
-        assert!(out.contains("<REDACTED:PRIVATE_KEY>"));
+        assert!(out.contains("<REDACTED:PRIVATE_KEY_BLOCK>"), "got: {out}");
+        assert!(!out.contains("MIIE"), "the key body goes too: {out}");
     }
 
     #[test]
@@ -128,7 +120,7 @@ mod tests {
             "ey",
             "JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OA.SflKxwRJSMeKKF2"
         ));
-        assert!(out.contains("<REDACTED:JWT_TOKEN>"));
+        assert!(out.contains("<REDACTED:JWT>"), "got: {out}");
     }
 
     #[test]
@@ -150,6 +142,50 @@ mod tests {
         let (first, _) = redact(original);
         let (second, _) = redact(&first);
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn redacts_the_shared_catalogue_families() {
+        for (text, gone) in [
+            ("db postgres://app:hunter2pass@db/x", "hunter2pass"),
+            ("Authorization: Basic dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNz"),
+            (
+                concat!("k ", "AI", "zaSyA0123456789abcdefghijklmnopqrstuv"),
+                "SyA0123456789",
+            ),
+            (
+                concat!("t ", "gl", "pat-abcdefghij0123456789"),
+                "abcdefghij0123",
+            ),
+            (
+                "client_secret = abcdefghij0123456789",
+                "abcdefghij0123456789",
+            ),
+        ] {
+            let (out, n) = redact(text);
+            assert!(n >= 1 && !out.contains(gone), "{text:?} -> {out}");
+        }
+    }
+
+    /// Two shapes over one secret (a JWT in an Authorization header)
+    /// become one placeholder, counted once.
+    #[test]
+    fn overlapping_shapes_are_replaced_once() {
+        let text = concat!(
+            "Authorization: Bearer ",
+            "ey",
+            "JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghij"
+        );
+        let (out, n) = redact(text);
+        assert_eq!(n, 1, "got: {out}");
+        assert_eq!(out.matches("<REDACTED:").count(), 1, "got: {out}");
+    }
+
+    /// Shapes with required character classes leave hex digests and prose.
+    #[test]
+    fn digests_and_prose_are_left_alone() {
+        let text = "commit da39a3ee5e6b4b0d3255bfef95601890afd80709 adds bearer tokens";
+        assert_eq!(redact(text), (text.to_owned(), 0));
     }
 
     #[test]
