@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "forge",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "description": "frg as an MCP server: structured, token-bounded test, build, lint and log summaries, code analysis, and the Forge task board.",
   "author": {
     "name": "Ferrosa",

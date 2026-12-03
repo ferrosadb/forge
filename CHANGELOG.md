@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [0.20.0] - 2026-12-03
+
+The first stable release since 0.19.0, and the first to publish a version the
+ferrosa-docs deploy can resolve. It carries everything that landed in between:
+0.19.0 was tagged without promoting this file, so entries below span both.
+
 ### Added
 
 - **Task deletion (`frg task delete`).** Deletes one or many tasks (`--ids-from
@@ -16,6 +22,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after the rest are attempted; `--dry-run` reports without deleting. Added
   because a board had reached 45,566 duplicate hook-created tasks and the only
   way to remove them was raw CQL that knew nothing about links or comments.
+- **A Forge plugin for Claude Code and Codex (`frg plugin install`).** `plugin/`
+  is a local marketplace named `forge` holding the forge plugin; `frg plugin
+  install --harness claude-code|codex` registers it with the harness's own CLI
+  and verifies it is enabled at the marketplace's version and that its MCP
+  server answers `initialize`. Only after that verification are the hook entries
+  `frg init --global` wrote removed, backed up to
+  `~/.ferrosa/backups/harness/<ts>/`, and restorable with
+  `frg plugin migrate --undo <ts>`. A second run changes nothing.
+- **`frg plugin install` writes into the shared `ferrosa` marketplace** —
+  `~/.ferrosa/plugins/current/`, the root fmem and the coordinator use — and
+  merges forge's entry into the Claude and Codex manifests by exact identity:
+  added when absent, left alone when identical, refused when an entry named
+  forge differs. `--json` on `install` and `migrate` prints the shapes fmem
+  documents. `frg plugin migrate` cuts the coordinator's legacy `mcpServers.forge`
+  and `[mcp_servers.forge]` entries out as byte ranges that must re-parse to
+  exactly the old document minus that entry, and `--undo` restores each file
+  whole unless it was edited since.
+- **Lookup advice when no language server is installed.** `find_definition`
+  carries `lsp_advice` — the language, the binary and the install command —
+  beside the matches, never instead of them. The install prompt went to stderr,
+  where no model reads it, so the cost of a server being *missing* was paid
+  forever without ever being named.
 - **Cognitive complexity analysis (`frg cognitive-complexity`).** Ranks Rust
   functions by [SonarSource cognitive complexity][cog], computed from the AST via
   the `complexity` crate. Cyclomatic complexity counts branches; cognitive
@@ -51,6 +79,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **MCP tools are advertised under a three-character namespace, `frg_{tool}`.**
+  They were `mcp__forge__{tool}` — 26 characters for `find_definition` — and a
+  harness that dropped the server part left bare words like `ingest` and
+  `task_list`, which the memory server also offers. Measured once already: asked
+  for forge's board, the model called memory's `task_list`, concluded forge was
+  not installed and fell back to `bash`. Longest bare name is now 12 characters,
+  longest wire name 16. Every older spelling still resolves, and two tests hold
+  the budget and the "a shortened name keeps its distinguishing word" rule.
+- **`find_definition` skips files that cannot contain the symbol.** It took
+  37.9s on a 548-file Rust tree where `grep` takes 50ms — slow enough that a
+  model is right to prefer grep. The walk was 0.07s; the cost was parsing every
+  file. Now 1.0s.
+- **`frg init` merges by exact identity and never drops other hooks.** It
+  replaced the whole `PreToolUse` and `PostToolUse` arrays with its own two
+  entries, deleting every other tool's hooks in those events, and `--uninstall`
+  removed any hook whose command ran `frg hook`, including one a user had put
+  beside their own. Install now adds only what is absent and replaces a retired
+  entry where it stands; uninstall removes only entries a release wrote, so
+  install then uninstall restores the file byte for byte. Both back up to
+  `~/.ferrosa/backups/harness/<ts>/files/` first, write atomically, and write
+  nothing when nothing changed.
 - **chrono is gone from the dependency graph (RUSTSEC-2026-0543).** Every
   chrono release is marked unmaintained, so `cargo deny check` failed with no
   version to upgrade to. Forge's own timestamps now use `jiff`; checklist files
@@ -77,31 +126,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cut cargo-deny's duplicate warnings from 20 to 5. The 5 left come from
   crates already on their latest releases (ring, dashmap, thiserror-impl and
   getrandom's wasi bindings).
+- **The macOS release artifact builds on `macos-15`.** The `macos-14` hosted
+  image was retired on 2026-11-02, so the job would stop dispatching and any
+  tag cut after that date would publish a release with no macOS artifact —
+  which ferrosa-installer pins. The runner label moves; the artifact name stays
+  `frg-macos-aarch64` so pinned consumers are unaffected.
 
 ### Fixed
 
+- **The task board's CQL login resolves from config instead of a hardcoded
+  credential.** `TaskStore::connect` logged in as `ferrosa_admin/ferrosa_admin`
+  regardless of configuration, so a board on an auth-enabled node with any other
+  credential was unreachable. The credential now resolves with the same
+  precedence and files as `cql_host`, the password is only ever read from a file
+  (an inline `cql_password` is refused without echoing it), and every connect
+  failure names the contact points, the role and which setting supplied each.
+- **`find_definition` announces the window when it hits its cap.** A symbol
+  common enough to appear in hundreds of files is not a lookup, and the overflow
+  was silent — a capped result that says nothing reads as a complete one, and a
+  model read the missing rows as a broken tool. The answer now carries
+  `matches`, `omitted` and `next_page`, in the shape `task_list` already uses.
+- **`frg init --show` and `--uninstall` find Forge's hook by its command.**
+  Both searched the settings file for the word `forge`, which the installed
+  command `frg hook` never contains, so `--uninstall` removed nothing and
+  `--show` reported `not_installed` after `init`. `--uninstall` also deleted any
+  user hook whose text happened to contain `forge`.
+- **`lint-dedup` keeps the whole Clippy message, file and lint name.** The
+  headline pattern ended in a lazy `(.+?)` before an optional location, so every
+  message matched one character and every file came back unknown. Cargo's
+  closing "generated N warnings" line is no longer counted as a finding.
+- **Four small tool-output fixes from the install round.** `digest` keeps typed
+  parameters in signatures (`pub fn add(a: u64)` no longer comes out as
+  `pub fn add(a`); `project-detect` finds Jest declared in `package.json`;
+  `schema-diff` reads an inline `PRIMARY KEY` without borrowing a later type's
+  parentheses, so a `VARCHAR` length change is no longer a breaking key change;
+  and `frg run --list-filters` runs without the command it ignores.
 - **A `c"..."` C-string literal no longer kills a whole scan.** `syn` 1 panics
   rather than erroring on syntax it cannot represent, and C-string literals
   (valid since Rust 1.77) are one of those cases. A single such file aborted the
   entire run and produced no report at all — a full-repository scan of a
   ~14k-file Rust workspace died silently. Parsing is now isolated per file: the
   file is disclosed as a `Parse` failure and every other file still scores.
-
-[cog]: https://www.sonarsource.com/docs/CognitiveComplexity.pdf
-
 - **`frg run` always ends with one status line on stderr.** Every `frg run`
   invocation now prints exactly one `frg: ok|FAIL exit=<code> ms=<duration>
   filter=<name> cmd="<cmd>"` line to stderr, so agents can tell "passed with
   no output" from "hung" without polling or re-running. Adds `lock_wait=yes`
   when cargo's "waiting for file lock" message appears in the raw output, and
-  `raw=<path>` when `--tee` saved raw output (replacing the old, separate
-  `[raw output saved: ...]` line). Filtered stdout is unchanged. Opt out with
-  `FRG_RUN_STATUS=0`.
-
-### Fixed
-
+  `raw=<path>` when `--tee` saved raw output. Filtered stdout is unchanged.
+  Opt out with `FRG_RUN_STATUS=0`.
 - **Tracking failures are no longer silent.** `frg run`'s best-effort
-  token-savings tracking now emits a single `frg: tracking disabled: <error>`
+  token-savings tracking emits a single `frg: tracking disabled: <error>`
   line on stderr on failure instead of dropping the error.
 
 ## [0.18.0] - 2026-08-27
