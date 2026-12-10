@@ -1,0 +1,130 @@
+name: Security
+
+# Supply-chain and secret gates, the same set ferrosa-coordinator runs.
+#
+# Where these jobs run: GitHub-hosted runners, like the rest of this repo's
+# CI, and deliberately so. Forge is PUBLIC, so a pull request from a fork runs
+# whatever code it carries; on a self-hosted runner that would be untrusted
+# code on Ferrosa's own hardware. That is also why harden-runner is enforcing
+# here (egress-policy: block) rather than the no-op it is on a self-hosted box.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  merge_group:
+  schedule:
+    # Advisories land after a PR merges, so a periodic run is the only way a
+    # newly disclosed vulnerability in an unchanged dependency is ever seen.
+    - cron: '17 6 * * 1'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+# A superseded PR run is cancelled; main, the merge queue and the weekly cron
+# are not.
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Moved here from ci.yml under the same job name, so the required
+  # "Dependency Advisories" check keeps reporting, and now on the cron too.
+  advisories:
+    name: Dependency Advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            crates.io:443
+            static.crates.io:443
+            index.crates.io:443
+            static.rust-lang.org:443
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable @ 2026-04-25
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@94c31af3204a9f15ab40b35ad084410b905bbc73 # v2.62.35
+        with:
+          tool: cargo-deny@0.20.2
+      # advisories: known CVEs. bans: duplicate/banned crates.
+      # licenses: nothing copyleft sneaking into a shipped binary.
+      # sources: crates only from registries we name.
+      - run: cargo deny --all-features check advisories bans licenses sources
+
+  secrets:
+    name: Secret Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            github.com:443
+            api.github.com:443
+            objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          # gitleaks needs history to scan commits, not just the tree.
+          fetch-depth: 0
+      # The gitleaks ACTION requires a paid licence for organisation repos.
+      # The binary is MIT and has no such restriction, so it is used directly.
+      - name: Install gitleaks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: 8.30.1
+        run: |
+          set -euo pipefail
+          # Into the job's temp directory rather than the checkout, so the
+          # tarball never sits inside the tree being scanned.
+          dir="$RUNNER_TEMP/gitleaks"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+          tar -xzf "$dir/gitleaks.tar.gz" -C "$dir" gitleaks
+          echo "$dir" >> "$GITHUB_PATH"
+          "$dir/gitleaks" version
+
+      # --log-opts=HEAD: the history of the ref under test, not every ref in
+      # the clone. `gitleaks git` otherwise runs `git log --all`, and
+      # fetch-depth 0 fetches every branch, so a PR's check could fail on a
+      # commit that exists only on another branch. For a pull request HEAD is
+      # the merge commit, so main's full history and the PR's own commits are
+      # both still scanned. Known test fixtures are named by exact fingerprint
+      # in .gitleaksignore.
+      - name: Scan history for secrets
+        run: gitleaks git . --log-opts=HEAD --redact --verbose --exit-code 1
+
+  codeql:
+    name: CodeQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Not gated on vars.CODE_SECURITY_ENABLED as in the private repos: code
+    # scanning is free on a public repository, so here it always runs.
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      # rust: the workspace. actions: the workflows themselves. Both are
+      # extracted from source, so there is no build step to run.
+      - uses: github/codeql-action/init@1c5b675653bb5c22dbe9b12b556ec555138e09fd # v4.38.1
+        with:
+          languages: rust, actions
+          build-mode: none
+      - uses: github/codeql-action/analyze@1c5b675653bb5c22dbe9b12b556ec555138e09fd # v4.38.1
