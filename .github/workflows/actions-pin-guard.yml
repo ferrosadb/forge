@@ -1,0 +1,38 @@
+name: Actions Pin Guard
+
+# Fails the PR if any third-party GitHub Action `uses:` line is not pinned to a
+# 40-char commit SHA (or explicitly allowlisted in .github/actions-allowlist
+# with a documented justification).
+#
+# Same guard, same script, as ferrosa-coordinator, ferrosa and ferrosa-memory.
+# A tag like @v4 is a moving pointer somebody else controls; pinning to a SHA
+# is what stops a compromised action from silently entering this repo's
+# supply chain.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # Required check must also report on the merge-queue branch.
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: actions-pin-guard-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  guard:
+    name: Verify SHA pins
+    # GitHub-hosted, like all of this public repo's CI: fork PRs trigger it,
+    # and untrusted code must not run on Ferrosa's own runners.
+    # A seconds-long bash scan.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - name: Run guard
+        run: bash .github/scripts/check-actions-pinned.sh

@@ -1,0 +1,19 @@
+# Findings from history that are test fixtures or detector test inputs, not
+# credentials. The scan reads history, so each is named by its exact
+# fingerprint (commit:file:rule:line), never by path: a path entry would stop
+# gitleaks looking at the file at all, so a real secret added there later
+# would go unreported.
+#
+# Throwaway RSA key generated for the sheet-sync JWT signing tests; it signs
+# nothing outside `cargo test` (service_account.rs FIXTURE_KEY_PEM).
+0689aaaa2f1b3cb5d1d459515f3e429fd860f0aa:crates/sheet-sync/tests/fixtures/test_only_rsa_key.pem:private-key:1
+# The module doc comment ("... auth: ... JWT bearer grant"); prose, matched by
+# the entropy-based generic rule.
+0689aaaa2f1b3cb5d1d459515f3e429fd860f0aa:crates/sheet-sync/src/service_account.rs:generic-api-key:1
+# Inputs to the redactor's own tests: fake API_KEY / api_key strings it must
+# redact.
+e003860aed662c714c680a8dfb128ce08b56ad20:crates/ingest/src/descriptions/redactor.rs:generic-api-key:93
+e003860aed662c714c680a8dfb128ce08b56ad20:crates/ingest/src/descriptions/redactor.rs:generic-api-key:146
+# Input to smell-detect's hardcoded-secret test: a fake `key = "..."` line in
+# a Python snippet the detector must flag.
+e003860aed662c714c680a8dfb128ce08b56ad20:crates/smell-detect/src/detector.rs:generic-api-key:1143
