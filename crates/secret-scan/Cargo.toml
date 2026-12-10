@@ -10,6 +10,7 @@ serde_json = { workspace = true }
 regex = { workspace = true }
 anyhow = { workspace = true }
 ignore = { workspace = true }
+forge-secret-patterns = { path = "../secret-patterns" }
 
 [dev-dependencies]
 tempfile = { workspace = true }

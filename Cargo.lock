@@ -848,6 +848,7 @@ version = "0.20.0"
 dependencies = [
  "anyhow",
  "forge-fmem-client",
+ "forge-secret-patterns",
  "forge-secret-scan",
  "forge-shared",
  "fs2",
@@ -988,10 +989,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-secret-patterns"
+version = "0.19.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "forge-secret-scan"
 version = "0.20.0"
 dependencies = [
  "anyhow",
+ "forge-secret-patterns",
  "ignore",
  "regex",
  "serde",
