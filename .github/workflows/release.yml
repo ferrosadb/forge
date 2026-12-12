@@ -151,7 +151,13 @@ jobs:
           # harness plugin); refuses an archive without a complete plugin/.
           bash scripts/stage-release-archive.sh . target/release/${{ matrix.binary }} package
           tar -C package -czf ${{ matrix.artifact }}.tar.gz .
-          tar -tzf ${{ matrix.artifact }}.tar.gz | grep -qx './plugin/.claude-plugin/marketplace.json' \
+          # The listing goes to a file, not straight into `grep -q`: -q exits as
+          # soon as it matches, and the match is entry 10 of 20, so tar is still
+          # writing when its reader disappears. It then reports "tar: stdout:
+          # write error", and `-o pipefail` turns a check that PASSED into a
+          # failed step (forge Release run 48949799462, frg-linux-aarch64).
+          tar -tzf ${{ matrix.artifact }}.tar.gz > ${{ matrix.artifact }}.tar.list
+          grep -qx './plugin/.claude-plugin/marketplace.json' ${{ matrix.artifact }}.tar.list \
             || { echo "::error::the archive has no plugin/.claude-plugin/marketplace.json"; exit 1; }
       - name: Package Windows archive
         if: matrix.archive == 'zip'
