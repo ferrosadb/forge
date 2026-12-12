@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [0.21.0] - 2026-12-12
+
+The stable forge pinned by the Ferrosa installer 0.8.6.
+
+### Fixed
+
+- The release archive carries `plugin/`, so an installed forge ships its
+  Claude Code and Codex plugin.
+- Dependencies: serde_json 1.0.157 and pin-project-lite 0.2.19.
+
 ## [0.20.0] - 2026-12-03
 
 The first stable release since 0.19.0, and the first to publish a version the
