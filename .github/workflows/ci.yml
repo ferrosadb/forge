@@ -156,3 +156,5 @@ jobs:
         run: bash scripts/guard-no-memory-public.sh
       - name: Guard tests
         run: bash tests/test_guard_no_memory_public.sh
+      - name: Release archive carries plugin/
+        run: bash tests/test_stage_release_archive.sh
