@@ -164,9 +164,12 @@ fn parse_cargo_test(input: &str) -> anyhow::Result<TestSummary> {
 }
 
 fn extract_cargo_failure_message(section: &str) -> String {
-    // Look for "assertion" or "panicked at" lines
-    for line in section.lines() {
+    let lines: Vec<&str> = section.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
         let trimmed = line.trim();
+        if let Some(message) = modern_panic_message(trimmed, &lines[i + 1..]) {
+            return message;
+        }
         if trimmed.starts_with("assertion") || trimmed.contains("panicked at") {
             return trimmed.to_string();
         }
@@ -182,6 +185,24 @@ fn extract_cargo_failure_message(section: &str) -> String {
         .unwrap_or("(no message)")
         .trim()
         .to_string()
+}
+
+/// Rust 1.73+ panics print `thread 'x' panicked at <file>:<line>:<col>:` and
+/// the payload on the following lines, up to a blank line or the `note:`
+/// hint. Returns `<payload> (<location>)` with payload lines joined by ` | `,
+/// or `None` for any other line (including the older one-line form, which
+/// carries its message inline).
+fn modern_panic_message(line: &str, rest: &[&str]) -> Option<String> {
+    let location = line.split_once("panicked at ")?.1.strip_suffix(':')?;
+    let payload: Vec<&str> = rest
+        .iter()
+        .map(|l| l.trim())
+        .take_while(|l| !l.is_empty() && !l.starts_with("note:"))
+        .collect();
+    if payload.is_empty() {
+        return Some(format!("panicked at {location} (no panic message)"));
+    }
+    Some(format!("{} ({location})", payload.join(" | ")))
 }
 
 fn parse_pytest(input: &str) -> anyhow::Result<TestSummary> {
@@ -1146,6 +1167,50 @@ FAILED tests/test_q.py::test_loud
         // neighbouring test's `E assert 1 == 2`.
         assert_eq!(result.failures[0].message, "> helper()");
         assert_eq!(result.failures[1].message, "assert 1 == 2");
+    }
+
+    /// Rust 1.73+ prints the location on the `panicked at` line and the
+    /// payload on the lines after it. The summary used to stop at the
+    /// location, so every cargo failure read `panicked at <file>:<line>:` with
+    /// no reason at all.
+    #[test]
+    fn cargo_failure_message_is_the_panic_payload() {
+        let input = r#"
+running 2 tests
+test parser::tests::a ... FAILED
+test parser::tests::b ... FAILED
+
+failures:
+
+---- parser::tests::a stdout ----
+
+thread 'parser::tests::a' (1400637135) panicked at crates/test-summary/src/parser.rs:1056:9:
+assertion `left == right` failed
+  left: 1
+ right: 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- parser::tests::b stdout ----
+
+thread 'parser::tests::b' (1400637136) panicked at crates/test-summary/src/parser.rs:1101:35:
+index out of bounds: the len is 0 but the index is 0
+
+
+failures:
+    parser::tests::a
+    parser::tests::b
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+"#;
+        let result = parse(input).unwrap();
+        let messages: Vec<&str> = result.failures.iter().map(|f| f.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            vec![
+                "assertion `left == right` failed | left: 1 | right: 2 (crates/test-summary/src/parser.rs:1056:9)",
+                "index out of bounds: the len is 0 but the index is 0 (crates/test-summary/src/parser.rs:1101:35)",
+            ]
+        );
     }
 
     #[test]
