@@ -65,6 +65,13 @@ CREATE TABLE IF NOT EXISTS agent_memory.task_comments (
 /// answer is the expected one after the first time.
 pub const ALTER_TASKS_ADD_COLUMNS: &[&str] = &["ALTER TABLE agent_memory.tasks ADD origin text"];
 
+/// The index a list by status reads. The database keeps it up to date, so a
+/// task written by any version of forge is in it.
+pub const STATUS_INDEX: &str = "idx_tasks_status";
+
+pub const CREATE_STATUS_INDEX: &str =
+    "CREATE INDEX IF NOT EXISTS idx_tasks_status ON agent_memory.tasks (status)";
+
 /// Why `ensure_schema` could not complete.
 ///
 /// The board used to wrap every schema failure in one message telling the

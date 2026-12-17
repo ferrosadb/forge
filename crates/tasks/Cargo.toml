@@ -16,4 +16,5 @@ uuid = { version = "1", features = ["v4"] }
 # commit, 05460867.
 scylla = { git = "https://github.com/ferrosadb/scylla-rust-driver.git", rev = "e5f28586" }
 tokio = { version = "1", features = ["rt"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 toml = { workspace = true }
