@@ -835,8 +835,10 @@ impl TaskStore {
         }
         for comment_id in &comment_ids {
             let cql = format!(
-                "DELETE FROM agent_memory.task_comments WHERE tenant_id={tenant} AND comment_id={comment_id}",
+                "DELETE FROM agent_memory.task_comments \
+                 WHERE tenant_id={tenant} AND task_id='{tid}' AND comment_id={comment_id}",
                 tenant = self.tenant_id,
+                tid = esc(task_id),
             );
             cql_exec!(self.rt, &self.session, cql).context("delete_task: DELETE comment")?;
         }

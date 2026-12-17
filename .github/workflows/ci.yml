@@ -152,7 +152,7 @@ jobs:
       - name: Task board tests
         env:
           FORGE_TEST_CQL_HOST: 127.0.0.1:9042
-        run: cargo test -p forge-tasks --test task_list_live -- --ignored
+        run: cargo test -p forge-tasks --test task_list_live --test comment_key_live -- --ignored
       - name: Show the node's log
         if: failure()
         run: tail -n 200 "$RUNNER_TEMP/ferrosa/ferrosa.log"
