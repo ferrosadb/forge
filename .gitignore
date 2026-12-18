@@ -3,3 +3,7 @@
 
 # Forge runtime state (checklists/, etc.) when developing forge against itself
 /.forge/
+
+# Coverage artifacts from cargo-llvm-cov / `-C instrument-coverage`. The two
+# committed by a salvage merge were 379 KB each and belong to no build.
+*.profraw
