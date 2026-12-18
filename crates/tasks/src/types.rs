@@ -244,7 +244,7 @@ impl Task {
     /// The fields a board row needs to be *decided on*, with every empty one
     /// omitted entirely.
     ///
-    /// [`slim`] zeroes the prose fields but still serializes them, so a row
+    /// `slim` zeroes the prose fields but still serializes them, so a row
     /// carries ten `null`s and two `[]`s — 171 of its 535 bytes measured. At a
     /// 200-row column that is 34 KB of the word "null". This is the shape the
     /// board returns: no field that is absent, so a row is its content.
