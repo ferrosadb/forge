@@ -195,7 +195,7 @@ pub const BOARD_BACKLOG_LIMIT: usize = 25;
 
 /// A board column that may have been cut, and says so.
 ///
-/// Mirrors [`FetchedTasks`]: a capped read that reports itself is usable, one
+/// Mirrors `FetchedTasks`: a capped read that reports itself is usable, one
 /// that silently returns a window is worse than an error. `total` is the count
 /// that matched before the cap, so a caller can see the window is a window.
 #[derive(Debug, Clone, Serialize)]
@@ -222,7 +222,7 @@ impl BoardColumn {
 
 /// A board read, with each column carrying its own window.
 ///
-/// Same shape as [`KanbanColumns`] but reporting per column: a board can be
+/// Same shape as `KanbanColumns` but reporting per column: a board can be
 /// mostly complete while one column is cut, and a single top-level flag would
 /// hide which one. `columns_total` is the whole-board count before any cap.
 #[derive(Debug, Clone, Serialize)]
@@ -988,7 +988,7 @@ impl TaskStore {
         })
     }
 
-    /// As [`board`], with every column slimmed and cut to
+    /// As `board`, with every column slimmed and cut to
     /// `BOARD_COLUMN_LIMIT`, reporting the window.
     ///
     /// This is what a caller who is *reading* the board wants: the plain
