@@ -56,8 +56,19 @@ fn is_cargo_test(input: &str) -> bool {
 }
 
 fn is_pytest(input: &str) -> bool {
-    input.contains("passed")
-        && (input.contains("====") || input.contains("collected") || input.contains("pytest"))
+    is_pytest_failure_report(input)
+        || (input.contains("passed")
+            && (input.contains("====") || input.contains("collected") || input.contains("pytest")))
+}
+
+/// Markers only pytest prints. A run where every test fails has no
+/// "passed" anywhere, so without these it went undetected as pytest and
+/// was summarized with no failures at all.
+fn is_pytest_failure_report(input: &str) -> bool {
+    input.contains("short test summary info")
+        || input
+            .lines()
+            .any(|line| line.starts_with("FAILED ") && line.contains(".py::"))
 }
 
 fn is_go_test(input: &str) -> bool {
@@ -153,9 +164,12 @@ fn parse_cargo_test(input: &str) -> anyhow::Result<TestSummary> {
 }
 
 fn extract_cargo_failure_message(section: &str) -> String {
-    // Look for "assertion" or "panicked at" lines
-    for line in section.lines() {
+    let lines: Vec<&str> = section.lines().collect();
+    for (i, line) in lines.iter().enumerate() {
         let trimmed = line.trim();
+        if let Some(message) = modern_panic_message(trimmed, &lines[i + 1..]) {
+            return message;
+        }
         if trimmed.starts_with("assertion") || trimmed.contains("panicked at") {
             return trimmed.to_string();
         }
@@ -171,6 +185,24 @@ fn extract_cargo_failure_message(section: &str) -> String {
         .unwrap_or("(no message)")
         .trim()
         .to_string()
+}
+
+/// Rust 1.73+ panics print `thread 'x' panicked at <file>:<line>:<col>:` and
+/// the payload on the following lines, up to a blank line or the `note:`
+/// hint. Returns `<payload> (<location>)` with payload lines joined by ` | `,
+/// or `None` for any other line (including the older one-line form, which
+/// carries its message inline).
+fn modern_panic_message(line: &str, rest: &[&str]) -> Option<String> {
+    let location = line.split_once("panicked at ")?.1.strip_suffix(':')?;
+    let payload: Vec<&str> = rest
+        .iter()
+        .map(|l| l.trim())
+        .take_while(|l| !l.is_empty() && !l.starts_with("note:"))
+        .collect();
+    if payload.is_empty() {
+        return Some(format!("panicked at {location} (no panic message)"));
+    }
+    Some(format!("{} ({location})", payload.join(" | ")))
 }
 
 fn parse_pytest(input: &str) -> anyhow::Result<TestSummary> {
@@ -194,8 +226,10 @@ fn parse_pytest(input: &str) -> anyhow::Result<TestSummary> {
         .captures(input)
         .map(|c| (c[1].parse::<f64>().unwrap_or(0.0) * 1000.0) as u64);
 
-    // Parse FAILED tests
-    let failure_re = Regex::new(r"FAILED ([\w/\\.]+)::([\w]+)")?;
+    // Parse FAILED tests. The node id runs to the first space, so a
+    // parametrized id (`test_x[fai]`) and a class test (`TestC::test_x`)
+    // stay whole; `-q` may append ` - <message>` after it.
+    let failure_re = Regex::new(r"(?m)^FAILED ([^\s:]+)::(\S+)")?;
     let mut failures = Vec::new();
     for cap in failure_re.captures_iter(input) {
         failures.push(TestFailure {
@@ -216,25 +250,59 @@ fn parse_pytest(input: &str) -> anyhow::Result<TestSummary> {
     })
 }
 
-fn extract_pytest_failure(input: &str, test_name: &str) -> String {
-    // Find the AssertionError or relevant line near the test
-    let marker = format!("_{test_name}_");
-    let alt_marker = test_name;
-    for line in input.lines() {
-        let trimmed = line.trim();
-        if (trimmed.contains(&marker) || trimmed.contains(alt_marker))
-            && (trimmed.contains("assert") || trimmed.contains("Error"))
-        {
-            return trimmed.to_string();
-        }
+/// The reason one pytest test failed, read from that test's own section.
+///
+/// pytest prints each failure under a `____ <name> ____` header, and the
+/// reason on lines starting `E `. The first `E` line is the exception
+/// (`AssertionError: <message>`); later ones are the introspected expression.
+/// A section with no `E` line falls back to its last `>` line, the statement
+/// that raised. Nothing is borrowed from another test's section: a reason
+/// attributed to the wrong test is worse than none.
+fn extract_pytest_failure(input: &str, node_id: &str) -> String {
+    let Some(section) = pytest_section(input, node_id) else {
+        return "(no message)".to_string();
+    };
+    if let Some(error) = section
+        .iter()
+        .find_map(|line| line.strip_prefix("E "))
+        .map(str::trim)
+    {
+        return error.to_string();
     }
-    // Look for any AssertionError
-    for line in input.lines() {
-        if line.contains("AssertionError") || line.contains("assert ") {
-            return line.trim().to_string();
-        }
-    }
-    "(no message)".to_string()
+    section
+        .iter()
+        .rev()
+        .find(|line| line.starts_with("> "))
+        .map(|line| format!("> {}", line[1..].trim()))
+        .unwrap_or_else(|| "(no message)".to_string())
+}
+
+/// The lines of the `____ <name> ____` section for one node id, up to the
+/// next section header or the closing `====` banner.
+fn pytest_section<'a>(input: &'a str, node_id: &str) -> Option<Vec<&'a str>> {
+    // pytest titles a class test `TestC.test_x` where the node id says
+    // `TestC::test_x`.
+    let title = node_id.replace("::", ".");
+    let mut lines = input.lines();
+    lines
+        .by_ref()
+        .find(|line| pytest_section_title(line) == Some(title.as_str()))?;
+    Some(
+        lines
+            .take_while(|line| pytest_section_title(line).is_none() && !line.starts_with("===="))
+            .collect(),
+    )
+}
+
+/// `Some(name)` for a `____ name ____` header line. pytest pads the header
+/// to the terminal width, so a long node id gets a single underscore on each
+/// side. The `_ _ _` separator pytest draws between traceback frames is not a
+/// header: its "name" contains spaces.
+fn pytest_section_title(line: &str) -> Option<&str> {
+    let inner = line.strip_prefix('_')?.trim_start_matches('_');
+    let inner = inner.strip_suffix('_')?.trim_end_matches('_');
+    let name = inner.strip_prefix(' ')?.strip_suffix(' ')?;
+    (!name.is_empty() && !name.contains(' ')).then_some(name)
 }
 
 fn parse_go_test(input: &str) -> anyhow::Result<TestSummary> {
@@ -992,6 +1060,156 @@ FAILED tests/test_app.py::test_create_user
         assert_eq!(
             result.failures[0].file,
             Some("tests/test_app.py".to_string())
+        );
+    }
+
+    /// Shaped like a real ferrosa-installer run (2026-12-14): a helper's
+    /// assertion fails inside a parametrized test, and a second test in another
+    /// file fails for an unrelated reason. The summary used to report the
+    /// CALLER's `>` line for the first and the FIRST test's line for the
+    /// second, so a missing tool read as a version-ordering defect and the
+    /// second failure carried someone else's cause.
+    const PYTEST_TWO_CAUSES: &str = r#"
+=================================== FAILURES ===================================
+_______ test_the_pinned_deb_never_sorts_below_what_085_installed[fai] ________
+
+pinned = <Manifest>, component = 'fai'
+
+    def test_the_pinned_deb_never_sorts_below_what_085_installed(pinned, component):
+>       assert dpkg_ge(new, old), f"{package.name}: apt sorts {new} below"
+                   ^^^^^^^^^^^^^^^^^
+
+tests/test_deb_epoch.py:66:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+    def dpkg_ge(newer: str, older: str) -> bool:
+        dpkg = shutil.which("dpkg")
+>       assert dpkg, "dpkg is required: this test compares versions the way apt will"
+E       AssertionError: dpkg is required: this test compares versions the way apt will
+E       assert None
+
+tests/test_deb_epoch.py:45: AssertionError
+_ test_the_pinned_deb_never_sorts_below_what_085_installed[ferrosa-coordinator] _
+
+    def dpkg_ge(newer: str, older: str) -> bool:
+>       assert dpkg, "dpkg is required: this test compares versions the way apt will"
+E       AssertionError: dpkg is required: this test compares versions the way apt will
+
+tests/test_deb_epoch.py:45: AssertionError
+_________________ test_the_step_drives_the_real_hook_installer _________________
+
+    def stage_real_payload(tmp_path: Path) -> Path:
+>       assert REAL_SCRIPTS is not None, (
+            "FERROSA_MEMORY_SCRIPTS must name the manifest-pinned memory scripts directory"
+        )
+E       AssertionError: FERROSA_MEMORY_SCRIPTS must name the manifest-pinned memory scripts directory
+E       assert None is not None
+
+tests/test_enable_agent_hooks.py:166: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_deb_epoch.py::test_the_pinned_deb_never_sorts_below_what_085_installed[fai]
+FAILED tests/test_deb_epoch.py::test_the_pinned_deb_never_sorts_below_what_085_installed[ferrosa-coordinator]
+FAILED tests/test_enable_agent_hooks.py::test_the_step_drives_the_real_hook_installer
+3 failed, 14 passed in 1.20s
+"#;
+
+    #[test]
+    fn pytest_failure_message_is_the_tests_own_error_line() {
+        let result = parse(PYTEST_TWO_CAUSES).unwrap();
+        let messages: Vec<&str> = result.failures.iter().map(|f| f.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            vec![
+                "AssertionError: dpkg is required: this test compares versions the way apt will",
+                "AssertionError: dpkg is required: this test compares versions the way apt will",
+                "AssertionError: FERROSA_MEMORY_SCRIPTS must name the manifest-pinned memory scripts directory",
+            ]
+        );
+    }
+
+    #[test]
+    fn pytest_parametrized_failures_keep_their_ids() {
+        let result = parse(PYTEST_TWO_CAUSES).unwrap();
+        let tests: Vec<&str> = result.failures.iter().map(|f| f.test.as_str()).collect();
+        assert_eq!(
+            tests,
+            vec![
+                "test_the_pinned_deb_never_sorts_below_what_085_installed[fai]",
+                "test_the_pinned_deb_never_sorts_below_what_085_installed[ferrosa-coordinator]",
+                "test_the_step_drives_the_real_hook_installer",
+            ]
+        );
+    }
+
+    #[test]
+    fn pytest_failure_with_no_error_line_says_so_rather_than_borrowing_one() {
+        let input = r#"
+=================================== FAILURES ===================================
+__________________________________ test_quiet __________________________________
+
+    def test_quiet():
+>       helper()
+
+tests/test_q.py:3: Failed
+__________________________________ test_loud ___________________________________
+
+    def test_loud():
+>       assert 1 == 2
+E       assert 1 == 2
+
+tests/test_q.py:6: AssertionError
+FAILED tests/test_q.py::test_quiet
+FAILED tests/test_q.py::test_loud
+2 failed in 0.01s
+"#;
+        let result = parse(input).unwrap();
+        // The caller's line is the best this section offers; never the
+        // neighbouring test's `E assert 1 == 2`.
+        assert_eq!(result.failures[0].message, "> helper()");
+        assert_eq!(result.failures[1].message, "assert 1 == 2");
+    }
+
+    /// Rust 1.73+ prints the location on the `panicked at` line and the
+    /// payload on the lines after it. The summary used to stop at the
+    /// location, so every cargo failure read `panicked at <file>:<line>:` with
+    /// no reason at all.
+    #[test]
+    fn cargo_failure_message_is_the_panic_payload() {
+        let input = r#"
+running 2 tests
+test parser::tests::a ... FAILED
+test parser::tests::b ... FAILED
+
+failures:
+
+---- parser::tests::a stdout ----
+
+thread 'parser::tests::a' (1400637135) panicked at crates/test-summary/src/parser.rs:1056:9:
+assertion `left == right` failed
+  left: 1
+ right: 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- parser::tests::b stdout ----
+
+thread 'parser::tests::b' (1400637136) panicked at crates/test-summary/src/parser.rs:1101:35:
+index out of bounds: the len is 0 but the index is 0
+
+
+failures:
+    parser::tests::a
+    parser::tests::b
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+"#;
+        let result = parse(input).unwrap();
+        let messages: Vec<&str> = result.failures.iter().map(|f| f.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            vec![
+                "assertion `left == right` failed | left: 1 | right: 2 (crates/test-summary/src/parser.rs:1056:9)",
+                "index out of bounds: the len is 0 but the index is 0 (crates/test-summary/src/parser.rs:1101:35)",
+            ]
         );
     }
 

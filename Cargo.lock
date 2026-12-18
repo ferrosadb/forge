@@ -599,7 +599,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "forge"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -655,7 +655,7 @@ dependencies = [
 
 [[package]]
 name = "forge-api-diff"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "forge-outline",
@@ -668,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "forge-checklist-state"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "jiff",
@@ -680,7 +680,7 @@ dependencies = [
 
 [[package]]
 name = "forge-cognitive-complexity"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "ignore",
@@ -693,7 +693,7 @@ dependencies = [
 
 [[package]]
 name = "forge-concurrency-scan"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "forge-shared",
@@ -705,7 +705,7 @@ dependencies = [
 
 [[package]]
 name = "forge-coverage-gate"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "forge-shared",
@@ -716,7 +716,7 @@ dependencies = [
 
 [[package]]
 name = "forge-dep-tree"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "ignore",
@@ -728,7 +728,7 @@ dependencies = [
 
 [[package]]
 name = "forge-deps-audit"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "regex",
@@ -739,7 +739,7 @@ dependencies = [
 
 [[package]]
 name = "forge-devtools"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "regex",
@@ -749,7 +749,7 @@ dependencies = [
 
 [[package]]
 name = "forge-diff-filter"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "forge-shared",
@@ -760,7 +760,7 @@ dependencies = [
 
 [[package]]
 name = "forge-digest"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -775,7 +775,7 @@ dependencies = [
 
 [[package]]
 name = "forge-doc-coverage"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "forge-shared",
@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "forge-dsm-analyze"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "forge-cognitive-complexity",
@@ -801,7 +801,7 @@ dependencies = [
 
 [[package]]
 name = "forge-fail-loud-scan"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "ignore",
@@ -821,7 +821,7 @@ dependencies = [
 
 [[package]]
 name = "forge-fmem-client"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -833,7 +833,7 @@ dependencies = [
 
 [[package]]
 name = "forge-format-fix"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "forge-project-detect",
@@ -844,7 +844,7 @@ dependencies = [
 
 [[package]]
 name = "forge-ingest"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "forge-fmem-client",
@@ -872,7 +872,7 @@ dependencies = [
 
 [[package]]
 name = "forge-lint-dedup"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "forge-shared",
@@ -883,7 +883,7 @@ dependencies = [
 
 [[package]]
 name = "forge-log-distill"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "forge-shared",
@@ -894,7 +894,7 @@ dependencies = [
 
 [[package]]
 name = "forge-log-monitor"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "forge-shared",
@@ -905,7 +905,7 @@ dependencies = [
 
 [[package]]
 name = "forge-materialization-scan"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "ignore",
  "regex",
@@ -914,7 +914,7 @@ dependencies = [
 
 [[package]]
 name = "forge-mcp-probe"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -926,7 +926,7 @@ dependencies = [
 
 [[package]]
 name = "forge-mcp-server"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -938,7 +938,7 @@ dependencies = [
 
 [[package]]
 name = "forge-merge-check"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -948,7 +948,7 @@ dependencies = [
 
 [[package]]
 name = "forge-mermaid-validate"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "regex",
@@ -958,7 +958,7 @@ dependencies = [
 
 [[package]]
 name = "forge-outline"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "regex",
  "serde",
@@ -967,7 +967,7 @@ dependencies = [
 
 [[package]]
 name = "forge-project-detect"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "forge-shared",
@@ -980,7 +980,7 @@ dependencies = [
 
 [[package]]
 name = "forge-schema-diff"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "regex",
@@ -999,7 +999,7 @@ dependencies = [
 
 [[package]]
 name = "forge-secret-scan"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "forge-secret-patterns",
@@ -1012,7 +1012,7 @@ dependencies = [
 
 [[package]]
 name = "forge-shared"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -1027,7 +1027,7 @@ dependencies = [
 
 [[package]]
 name = "forge-sheet-sync"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -1044,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "forge-smell-detect"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "forge-cognitive-complexity",
@@ -1057,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "forge-tasks"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -1071,7 +1071,7 @@ dependencies = [
 
 [[package]]
 name = "forge-test-summary"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "forge-shared",
@@ -1082,7 +1082,7 @@ dependencies = [
 
 [[package]]
 name = "forge-threat-scan"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "ignore",
@@ -1093,7 +1093,7 @@ dependencies = [
 
 [[package]]
 name = "forge-todo-extract"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "anyhow",
  "ignore",
@@ -1775,9 +1775,9 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"
@@ -2221,10 +2221,11 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.149"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83fc039473c5595ace860d8c4fafa220ff474b3fc6bfdb4293327f1a37e94d86"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash 0.2.0",
  "indexmap",
  "itoa",
  "memchr",
