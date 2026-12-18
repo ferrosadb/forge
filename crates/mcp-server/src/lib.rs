@@ -336,6 +336,43 @@ fn checklist_item_context(
     serde_json::to_string_pretty(&response).map_err(|error| error.to_string())
 }
 
+/// A mutation's answer: the item it changed, plus the checklist's shape.
+///
+/// `set`, `note` and `release` used to return the whole `Checklist`. That is
+/// every item with every field — measured at 30,417 characters for a
+/// one-word status change on a 60-item checklist, and 356 KB accumulated over
+/// 38 calls in one session. The caller just told the server which item it
+/// touched, so the answer is that item; the rest is a `show` away.
+///
+/// The counters are kept because they are small and they are what a caller
+/// checks after a mutation ("did that land, and what is left?").
+fn checklist_mutation_response(
+    state: forge_checklist_state::Checklist,
+    item_id: &str,
+) -> Result<String, String> {
+    let item = state
+        .items
+        .iter()
+        .find(|item| item.id == item_id)
+        .ok_or_else(|| format!("item id '{item_id}' missing from returned state"))?;
+    let mut by_status = std::collections::BTreeMap::<String, usize>::new();
+    for it in &state.items {
+        let key = serde_json::to_value(it.status)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "unknown".to_owned());
+        *by_status.entry(key).or_insert(0) += 1;
+    }
+    let response = json!({
+        "name": state.name,
+        "updated": state.updated,
+        "item": item,
+        "itemCount": state.items.len(),
+        "countsByStatus": by_status,
+    });
+    serde_json::to_string_pretty(&response).map_err(|error| error.to_string())
+}
+
 fn handle_checklist_tool(project_root: &Path, args: Value) -> Result<String, String> {
     let mode = required_string(&args, "mode")?;
     let name = || required_string(&args, "name");
@@ -430,7 +467,7 @@ fn handle_checklist_tool(project_root: &Path, args: Value) -> Result<String, Str
                     .map_err(|error| error.to_string())?;
             let state = forge_checklist_state::set(project_root, name()?, item_id()?, status)
                 .map_err(|error| error.to_string())?;
-            serde_json::to_string_pretty(&state).map_err(|error| error.to_string())
+            checklist_mutation_response(state, item_id()?)
         }
         "note" => {
             let state = forge_checklist_state::note(
@@ -440,7 +477,7 @@ fn handle_checklist_tool(project_root: &Path, args: Value) -> Result<String, Str
                 args.get("text").and_then(Value::as_str).unwrap_or(""),
             )
             .map_err(|error| error.to_string())?;
-            serde_json::to_string_pretty(&state).map_err(|error| error.to_string())
+            checklist_mutation_response(state, item_id()?)
         }
         "release" => {
             let state = forge_checklist_state::release(
@@ -450,7 +487,7 @@ fn handle_checklist_tool(project_root: &Path, args: Value) -> Result<String, Str
                 args.get("agent_id").and_then(Value::as_str),
             )
             .map_err(|error| error.to_string())?;
-            serde_json::to_string_pretty(&state).map_err(|error| error.to_string())
+            checklist_mutation_response(state, item_id()?)
         }
         "delete" => {
             let checklist_name = name()?;
@@ -2411,6 +2448,73 @@ mod tests {
         let resp = server.respond_tools_call(json!(10), &params);
         assert_eq!(resp["result"]["isError"], false);
         assert_eq!(resp["result"]["content"][0]["text"], "null args ok");
+    }
+
+    #[test]
+    fn a_checklist_mutation_answers_with_the_item_not_the_whole_checklist() {
+        // set/note/release used to return the whole Checklist: 30,417
+        // characters for a one-word status change on a 60-item checklist, and
+        // 356 KB accumulated over 38 calls in one session. The caller just
+        // named the item, so the answer is that item plus the counters.
+        let temp = tempfile::TempDir::new().unwrap();
+        let handler = checklist_tool_handler(temp.path().to_path_buf());
+        let titles: Vec<String> = vec!["alpha".into(), "beta".into()]
+            .into_iter()
+            .chain((0..58).map(|i| format!("item number {i}")))
+            .collect();
+        handler(json!({
+            "mode": "create",
+            "name": "big",
+            "titles": titles,
+        }))
+        .unwrap();
+
+        let set: Value = serde_json::from_str(
+            &handler(json!({
+                "mode": "set",
+                "name": "big",
+                "item_id": "alpha",
+                "status": "completed",
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(set["item"]["id"], "alpha");
+        assert_eq!(set["item"]["status"], "completed");
+        assert_eq!(set["itemCount"], 60);
+        assert_eq!(set["countsByStatus"]["completed"], 1);
+        // The whole checklist is NOT what came back.
+        assert!(
+            set.get("items").is_none(),
+            "a mutation must not return every item: {} chars",
+            set.to_string().len()
+        );
+
+        // Same for note.
+        let noted: Value = serde_json::from_str(
+            &handler(json!({
+                "mode": "note",
+                "name": "big",
+                "item_id": "beta",
+                "text": "a short note",
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(noted["item"]["id"], "beta");
+        assert!(noted.get("items").is_none());
+
+        // And it must be materially smaller than the whole-checklist form.
+        let shown: Value =
+            serde_json::from_str(&handler(json!({"mode": "show", "name": "big"})).unwrap())
+                .unwrap();
+        let shown_len = shown.to_string().len();
+        let set_len = set.to_string().len();
+        assert!(
+            set_len * 10 < shown_len,
+            "mutation response should be far smaller: {set_len} vs show {shown_len}"
+        );
     }
 
     #[test]
