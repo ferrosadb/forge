@@ -158,7 +158,9 @@ mod tests {
                 "abcdefghij0123",
             ),
             (
-                "client_secret = abcdefghij0123456789",
+                // Split like the two fixtures above so the literal is not a
+                // gitleaks hit in the source; the test still sees one string.
+                concat!("client_secret = ", "abcdefghij0123456789"),
                 "abcdefghij0123456789",
             ),
         ] {
