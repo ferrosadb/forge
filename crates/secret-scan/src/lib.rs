@@ -1,9 +1,12 @@
 //! Deterministic secret / credential scanner.
 //!
 //! Walks a directory (respecting `.gitignore`) and matches each text file
-//! against a fixed set of high-confidence credential patterns: AWS keys,
-//! GCP keys, GitHub PATs, Slack tokens, Stripe keys, private-key headers,
-//! JWTs, and generic password assignments. Emits structured findings with
+//! against the high-confidence credential patterns of the shared catalogue
+//! (`forge-secret-patterns`, entries with `uses: scan`): AWS and GCP keys,
+//! GitHub, Anthropic, OpenAI, Slack, Stripe, GitLab, Cloudflare, npm and
+//! Hugging Face tokens, private-key headers, JWTs, passwords in URLs,
+//! Authorization headers, and generic password assignments. The same list
+//! feeds the ingest redactor and ferrosa-memory's transcript scrub. Emits structured findings with
 //! the secret body masked (first 4 + last 4 characters visible).
 //!
 //! Replaces hand-rolled `grep -E 'AKIA|BEGIN RSA'` patterns used by
@@ -146,84 +149,19 @@ fn is_binary(buf: &[u8]) -> bool {
     sample.contains(&0u8)
 }
 
-/// Build the v1 detection rule set.
+/// The detection rules: every catalogue pattern for `scan`.
 fn build_rules() -> Vec<DetectionRule> {
-    let specs: &[(&'static str, &'static str, Severity, &'static str)] = &[
-        (
-            "AWS_ACCESS_KEY",
-            "AWS access key ID",
-            Severity::Critical,
-            r"AKIA[0-9A-Z]{16}",
-        ),
-        (
-            "AWS_SECRET",
-            "AWS secret access key",
-            Severity::Critical,
-            r#"(?i)aws.{0,20}['"][0-9a-zA-Z/+]{40}['"]"#,
-        ),
-        (
-            "GCP_KEY",
-            "Google API key",
-            Severity::Critical,
-            r"AIza[0-9A-Za-z_\-]{35}",
-        ),
-        (
-            "GCP_OAUTH",
-            "GCP OAuth client",
-            Severity::Critical,
-            r"[0-9]+-[0-9A-Za-z_]{32}\.apps\.googleusercontent\.com",
-        ),
-        (
-            "GITHUB_PAT",
-            "GitHub personal access token",
-            Severity::High,
-            r"ghp_[0-9A-Za-z]{36}",
-        ),
-        (
-            "GITHUB_OAUTH",
-            "GitHub OAuth token",
-            Severity::High,
-            r"gho_[0-9A-Za-z]{36}",
-        ),
-        (
-            "SLACK_TOKEN",
-            "Slack token",
-            Severity::High,
-            r"xox[baprs]-[0-9A-Za-z\-]{10,48}",
-        ),
-        (
-            "STRIPE_KEY",
-            "Stripe secret key",
-            Severity::High,
-            r"sk_(live|test)_[0-9A-Za-z]{24,}",
-        ),
-        (
-            "PRIVATE_KEY",
-            "Private key header",
-            Severity::Critical,
-            r"-----BEGIN (RSA|DSA|EC|OPENSSH|PGP) PRIVATE KEY-----",
-        ),
-        (
-            "JWT",
-            "JWT (context-dependent)",
-            Severity::High,
-            r"eyJ[A-Za-z0-9_\-]+\.eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+",
-        ),
-        (
-            "GENERIC_PASSWORD",
-            "Password assignment",
-            Severity::Medium,
-            r#"(?i)(password|passwd|secret)\s*[:=]\s*['"][^'"]{6,}['"]"#,
-        ),
-    ];
-
-    specs
-        .iter()
-        .map(|(id, label, sev, pat)| DetectionRule {
-            id,
-            label,
-            severity: *sev,
-            regex: Regex::new(pat).expect("built-in secret regex is valid"),
+    forge_secret_patterns::patterns_for("scan")
+        .map(|c| DetectionRule {
+            id: c.pattern.id.as_str(),
+            label: c.pattern.label.as_str(),
+            severity: match c.pattern.severity.as_str() {
+                "critical" => Severity::Critical,
+                "high" => Severity::High,
+                // The catalogue loader admits only critical, high, medium.
+                _ => Severity::Medium,
+            },
+            regex: c.regex.clone(),
         })
         .collect()
 }
@@ -243,7 +181,12 @@ pub fn scan_text(label: &str, content: &str) -> Vec<Finding> {
 fn scan_content(file: &Path, content: &str, rules: &[DetectionRule], findings: &mut Vec<Finding>) {
     for (idx, line) in content.lines().enumerate() {
         for rule in rules {
-            if let Some(m) = rule.regex.find(line) {
+            if let Some(caps) = rule.regex.captures(line) {
+                // Mask the secret itself (named group `s`) when the
+                // pattern marks one inside a wider match.
+                let Some(m) = caps.name("s").or_else(|| caps.get(0)) else {
+                    continue;
+                };
                 let masked_line = mask_match(line, m.start(), m.end());
                 findings.push(Finding {
                     id: rule.id.to_string(),
@@ -465,6 +408,49 @@ mod tests {
         assert!(snippet.contains("AKIA"));
         assert!(snippet.contains("MPLE"));
         assert!(snippet.contains('*'));
+    }
+
+    #[test]
+    fn detects_the_shared_catalogue_families() {
+        for (body, id) in [
+            (
+                concat!("k = ", "sk-", "ant-api03-abcdefghijklmnopqrstuvwx", "\n"),
+                "ANTHROPIC_KEY",
+            ),
+            (
+                concat!("k = ", "sk-", "proj-abcdefghij0123456789XYZ", "\n"),
+                "OPENAI_KEY",
+            ),
+            (
+                concat!("t = ", "gl", "pat-abcdefghij0123456789", "\n"),
+                "GITLAB_PAT",
+            ),
+            (
+                "url = postgres://app:s3cr3tpw@db:5432/x\n",
+                "URL_CREDENTIALS",
+            ),
+            ("Authorization: Bearer abc.def.ghi123\n", "AUTH_HEADER"),
+            (concat!("-----BEGIN ", "PRIVATE KEY-----\n"), "PRIVATE_KEY"),
+        ] {
+            let r = scan_tmp(body, "a.txt");
+            assert!(
+                r.findings.iter().any(|f| f.id == id),
+                "{id}: {:?}",
+                r.findings
+            );
+        }
+    }
+
+    #[test]
+    fn a_url_password_is_masked_not_the_url() {
+        let r = scan_tmp("url = postgres://app:s3cr3tpassword@db:5432/x\n", "a.txt");
+        let f = r
+            .findings
+            .iter()
+            .find(|f| f.id == "URL_CREDENTIALS")
+            .expect("finding");
+        assert!(!f.snippet.contains("s3cr3tpassword"), "{}", f.snippet);
+        assert!(f.snippet.contains("postgres://app:"), "{}", f.snippet);
     }
 
     #[test]

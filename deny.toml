@@ -1,6 +1,7 @@
 # cargo-deny configuration for forge.
 #
-# Runs in CI via `.github/workflows/forge.yml` (advisories job).
+# Runs in CI via `.github/workflows/security.yml` (Dependency Advisories job),
+# on every PR and on a weekly cron.
 # Enforces:
 #
 # - no crates with unpatched security advisories (deny by default)
@@ -18,8 +19,15 @@ feature-depth = 1
 [advisories]
 db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
-yanked = "warn"
-ignore = []
+yanked = "deny"
+# Each entry names the advisory, why it is tolerated, and the board task that
+# removes it. Never ignore a vulnerability that has a patched version.
+ignore = [
+    # unsafe-libyaml is unmaintained (archived, no patched release); it comes
+    # in through serde_yaml in forge-ingest. Swapping to a safe-Rust parser
+    # changes parse behaviour and needs its own tests: t_252147ac.
+    { id = "RUSTSEC-2024-0449", reason = "unmaintained, no patched version; serde_yaml replacement tracked in t_252147ac" },
+]
 
 [licenses]
 # Workspace crates don't declare `license = ...` individually — they're
@@ -50,6 +58,10 @@ confidence-threshold = 0.8
 
 [bans]
 multiple-versions = "warn"
+# Still "allow", unlike the other repos: every internal `path` dependency here
+# has no version, and `allow-wildcard-paths` does not cover crates that are
+# publishable (none sets `publish = false`). "deny" fails on 18 crates for
+# path deps alone. Making it pass needs a decision on publishing: t_ae00c0d5.
 wildcards = "allow"
 highlight = "all"
 
