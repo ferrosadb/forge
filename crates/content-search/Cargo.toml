@@ -1,0 +1,17 @@
+[package]
+name = "forge-content-search"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+regex = { workspace = true }
+anyhow = { workspace = true }
+ignore = { workspace = true }
+globset = "0.4"
+forge-shared = { path = "../shared" }
+
+[dev-dependencies]
+tempfile = { workspace = true }

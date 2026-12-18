@@ -15,8 +15,11 @@ pub use config::{
     DEFAULT_CQL_USERNAME,
 };
 pub use debug_stop::{apply_debug_stop, BoardHealth, DEBUG_STOP_CRITICAL};
-pub use store::{default_page_limit, page_hint, TaskStore};
+pub use store::{
+    default_page_limit, page_hint, BoardColumn, CappedBoard, CappedColumns, TaskStore,
+    BOARD_BACKLOG_LIMIT, BOARD_COLUMN_LIMIT,
+};
 pub use types::{
-    Comment, CreateTaskRequest, DeleteOutcome, KanbanBoard, Task, TaskFilter, TaskOrigin,
+    BoardRow, Comment, CreateTaskRequest, DeleteOutcome, KanbanBoard, Task, TaskFilter, TaskOrigin,
     TaskStatus, TaskWithLinks, UpdateTaskPatch,
 };

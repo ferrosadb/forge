@@ -29,6 +29,7 @@ members = [
     "crates/tasks",
     "crates/materialization-scan",
     "crates/secret-patterns",
+    "crates/content-search",
 ]
 
 [workspace.package]

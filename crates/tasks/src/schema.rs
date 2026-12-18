@@ -41,6 +41,11 @@ CREATE TABLE IF NOT EXISTS agent_memory.task_links (
 )
 ";
 
+/// The ORDER BY names both clustering columns. Ferrosa drops a key column it
+/// leaves out, without an error: boards made by 0.21.0 and earlier named only
+/// `comment_id`, so their key is `(tenant_id, comment_id)`. On those, a DELETE
+/// by `tenant_id` and `task_id` alone removes every comment on the board.
+/// Always name the full key.
 pub const CREATE_TASK_COMMENTS_TABLE: &str = "
 CREATE TABLE IF NOT EXISTS agent_memory.task_comments (
     tenant_id uuid,
@@ -50,7 +55,7 @@ CREATE TABLE IF NOT EXISTS agent_memory.task_comments (
     body text,
     created_at bigint,
     PRIMARY KEY (tenant_id, task_id, comment_id)
-) WITH CLUSTERING ORDER BY (comment_id ASC)
+) WITH CLUSTERING ORDER BY (task_id ASC, comment_id ASC)
 ";
 
 /// Columns added after the table first shipped.
@@ -64,6 +69,13 @@ CREATE TABLE IF NOT EXISTS agent_memory.task_comments (
 /// Each statement must be safe to run on every connect: an "already exists"
 /// answer is the expected one after the first time.
 pub const ALTER_TASKS_ADD_COLUMNS: &[&str] = &["ALTER TABLE agent_memory.tasks ADD origin text"];
+
+/// The index a list by status reads. The database keeps it up to date, so a
+/// task written by any version of forge is in it.
+pub const STATUS_INDEX: &str = "idx_tasks_status";
+
+pub const CREATE_STATUS_INDEX: &str =
+    "CREATE INDEX IF NOT EXISTS idx_tasks_status ON agent_memory.tasks (status)";
 
 /// Why `ensure_schema` could not complete.
 ///
