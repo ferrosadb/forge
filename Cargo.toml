@@ -44,7 +44,7 @@ regex = "1"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 ignore = "0.4"
-jiff = { version = "0.2", features = ["serde"] }
+jiff = { version = "1.1", features = ["serde"] }
 rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
 dirs = "7"
 toml = "0.8"
