@@ -379,50 +379,68 @@ Tools are split into two tiers:
 
 **Tier 2 — stack-detected:** language toolchain wrappers appear only when the detected project stack matches (e.g., `cargo` only in Rust projects).
 
+Each tool is advertised under the `frg_` namespace (see the CHANGELOG entry for
+0.19.0), so a client that prefixes the server shows them as
+`mcp__forge__frg_<name>`. Every earlier spelling still resolves — the pre-rename
+name, the `frg.` display form, and the fully qualified
+`mcp__forge__frg_<name>` — so a saved permission rule or a configured harness
+keeps working.
+
 | MCP tool | Maps to |
 |----------|---------|
-| `project_detect` | `frg project-detect` |
-| `project_summary` | `frg project-detect --summary` |
-| `find_definition` | `frg lookup` |
-| `module_outline` | `frg outline` |
-| `dependency_tree` | `frg dep-tree` |
-| `digest` | `frg digest` |
-| `excerpt` | `frg excerpt` |
-| `glob` | `frg glob` |
-| `smell_detect` | `frg smell-detect` |
-| `cognitive_complexity` | `frg cognitive-complexity` |
-| `format_fix` | `frg format-fix` |
-| `git_summary` | git status / log / diff (structured) |
-| `list` | list all available forge tools |
-| `tool_aliases` | `frg tool-aliases` |
-| `version` | `frg --version` |
-| `mcp_probe` | `frg mcp-probe` |
-| `test_summary` | `frg test-summary` |
-| `log_distill` | `frg log-distill` |
-| `diff_filter` | `frg diff-filter` |
-| `lint_dedup` | `frg lint-dedup` |
-| `log_monitor` | `frg log-monitor` |
-| `coverage_gate` | `frg coverage-gate` |
-| `doc_coverage` | `frg doc-coverage` |
-| `concurrency_scan` | `frg concurrency-scan` |
-| `materialization_scan` | `frg materialization-scan` |
-| `dsm` | `frg dsm` |
-| `dead_code` | `frg dsm dead-code` |
-| `merge_check` | `frg merge-check` |
-| `schema_diff` | `frg schema-diff` |
-| `api_contract_diff` | `frg api-diff` |
-| `threat_scan` | `frg threat-scan` |
-| `fail_loud_scan` | `frg fail-loud-scan` |
-| `secret_scan` | `frg secret-scan` |
-| `deps_audit` | `frg deps-audit` |
-| `todo_extract` | `frg todo-extract` |
-| `checklist_state` | `frg checklist` |
-| `fmem_skill_ingest` | `frg fmem-skill-ingest` |
-| `mermaid_validate` | `frg mermaid-validate` |
-| `ingest` | `frg ingest` |
-| `ingest_url` | `frg ingest-url` |
-| `fetch_url` | `frg fetch-url` |
-| `web_search` | `frg web-search` |
+| `frg_detect` | `frg project-detect` |
+| `frg_summary` | `frg project-detect --summary` |
+| `frg_find` | `frg lookup` |
+| `frg_outline` | `frg outline` |
+| `frg_deps` | `frg dep-tree` |
+| `frg_digest` | `frg digest` |
+| `frg_excerpt` | `frg excerpt` |
+| `frg_glob` | `frg glob` |
+| `frg_grep` | `frg grep` — bounded content search |
+| `frg_smells` | `frg smell-detect` |
+| `frg_complexity` | `frg cognitive-complexity` |
+| `frg_format` | `frg format-fix` |
+| `frg_gitlog` | git status / log / diff (structured) |
+| `frg_list` | list all available forge tools |
+| `frg_aliases` | `frg tool-aliases` |
+| `frg_version` | `frg --version` |
+| `frg_probe` | `frg mcp-probe` |
+| `frg_tests` | `frg test-summary` |
+| `frg_logs` | `frg log-distill` |
+| `frg_diff` | `frg diff-filter` |
+| `frg_lint` | `frg lint-dedup` |
+| `frg_watch` | `frg log-monitor` |
+| `frg_coverage` | `frg coverage-gate` |
+| `frg_docs` | `frg doc-coverage` |
+| `frg_concurrency` | `frg concurrency-scan` |
+| `frg_materialize` | `frg materialization-scan` |
+| `frg_dsm` | `frg dsm` |
+| `frg_dead_code` | `frg dsm dead-code` |
+| `frg_merge` | `frg merge-check` |
+| `frg_schema` | `frg schema-diff` |
+| `frg_api_diff` | `frg api-diff` |
+| `frg_threats` | `frg threat-scan` |
+| `frg_fail_loud` | `frg fail-loud-scan` |
+| `frg_secrets` | `frg secret-scan` |
+| `frg_deps_audit` | `frg deps-audit` |
+| `frg_todos` | `frg todo-extract` |
+| `frg_checklist` | `frg checklist` |
+| `frg_skills` | `frg fmem-skill-ingest` |
+| `frg_mermaid` | `frg mermaid-validate` |
+| `frg_ingest` | `frg ingest` |
+| `frg_ingest_url` | `frg ingest-url` |
+| `frg_ingest_paper` | `frg ingest-paper` |
+| `frg_corpus` | `frg corpus` |
+| `frg_fetch` | `frg fetch-url` |
+| `frg_web` | `frg web-search` |
+| `frg_board` | `frg task board` |
+| `frg_tasks` | `frg task list` |
+| `frg_task` | `frg task get` |
+| `frg_task_create` | `frg task create` |
+| `frg_task_update` | `frg task update` |
+| `frg_comment` | `frg task comment` |
+| `frg_link` / `frg_unlink` | `frg task link` / `unlink` |
+| `frg_sheet_auth` / `_pull` / `_push` | `frg sheet auth` / `pull` / `push` |
 | `ingest_paper` | `frg ingest-paper` |
 | `ingest_corpus` | `frg ingest-corpus` |
 | `task_create` | `frg task create` |
