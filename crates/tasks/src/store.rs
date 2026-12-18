@@ -8,18 +8,23 @@
 //! ferrosa PREPARE bug.  Single-quote characters in text values are escaped by
 //! doubling them.
 
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
+use futures_util::{Stream, StreamExt, TryStreamExt};
 use scylla::client::session::Session;
 use scylla::client::session_builder::SessionBuilder;
 use scylla::response::query_result::QueryResult;
+use scylla::statement::unprepared::Statement;
 use scylla::value::{CqlValue, Row};
 use uuid::Uuid;
 
 use crate::schema::{
     added_column_name, classify_schema_failure, missing_board_tables, ALTER_TASKS_ADD_COLUMNS,
-    BOARD_KEYSPACE, CREATE_TASKS_TABLE, CREATE_TASK_COMMENTS_TABLE, CREATE_TASK_LINKS_TABLE,
+    BOARD_KEYSPACE, CREATE_STATUS_INDEX, CREATE_TASKS_TABLE, CREATE_TASK_COMMENTS_TABLE,
+    CREATE_TASK_LINKS_TABLE, STATUS_INDEX,
 };
 use crate::types::{
     Comment, CreateTaskRequest, KanbanBoard, KanbanColumns, Task, TaskFilter, TaskOrigin,
@@ -130,22 +135,17 @@ pub struct TaskStore {
     tenant_id: String,
 }
 
-/// How many rows a board or list read will pull before it stops.
+/// Every column [`parse_task_row`] reads, in its order.
+const TASK_COLUMNS: &str = "task_id, title, body, status, assignee, reviewer, priority, \
+     workspace_kind, workspace_path, created_by, origin, block_reason, result, summary, \
+     metadata, skills, related_entity_ids, created_at, updated_at";
+
+/// Rows the server sends at a time. A read of any size finishes; this bounds
+/// what is held at once.
 ///
-/// The reads used to pass the caller's `limit` straight to CQL. The tasks table
-/// is `PRIMARY KEY (tenant_id, task_id)`, so rows come back in task_id order --
-/// effectively arbitrary -- and a LIMIT therefore took an ARBITRARY SLICE, not
-/// the newest rows. With a few hundred open tasks the window stopped including
-/// anything recent: tasks created hours earlier were absent from both
-/// `task_board` and `task_list` while `task_get` returned them fine. An agent
-/// that captured a deferral and read the board back could not see its own write.
-///
-/// CQL cannot fix this with ORDER BY: `created_at` is not a clustering column, so
-/// ordering has to happen after the fetch, which means fetching enough to order
-/// meaningfully. This is that bound -- high enough to cover the whole board in
-/// practice, finite so a runaway table cannot be read into memory unbounded. When
-/// it is reached the caller is TOLD, rather than being handed a silent window.
-const MAX_FETCH_ROWS: usize = 10_000;
+/// Larger than the driver's 5,000 because Ferrosa v0.41.10 starts each page by
+/// reading from the beginning again, so more pages cost more than more rows.
+const ROWS_PER_PAGE: i32 = 20_000;
 
 /// Newest first, with task_id breaking ties so the order is total and a page
 /// boundary cannot shuffle between reads.
@@ -157,16 +157,94 @@ pub(crate) fn sort_newest_first(tasks: &mut [Task]) {
     });
 }
 
-/// A read that may have been cut short, and says so.
+/// One page of a list.
 #[derive(Debug, Clone)]
 pub struct FetchedTasks {
     pub tasks: Vec<Task>,
-    /// Rows matching before the caller's limit/offset was applied.
+    /// Every task that matched, on this page or not.
     pub total: usize,
-    /// True when MAX_FETCH_ROWS was hit, so `total` is a floor rather than the
-    /// count. A capped read that reports itself is usable; one that does not is
-    /// worse than an error.
-    pub truncated: bool,
+}
+
+/// Where a task belongs in a list, most important first: priority, then
+/// newest, then task id.
+///
+/// The task id makes the order total. Paging splits one order across several
+/// reads, so a pair left in an unspecified order could swap between calls, and
+/// a task that swaps across a page boundary is shown twice or never.
+type Place = (Reverse<i32>, Reverse<i64>, String);
+
+/// The first `keep` tasks among any number offered, in order.
+///
+/// Rows arrive in task id order, so the most important can be the last one
+/// read. Every match is looked at, and only the tasks still in the running are
+/// held.
+struct Shortlist {
+    keep: usize,
+    best: BTreeMap<Place, Task>,
+    offered: usize,
+}
+
+impl Shortlist {
+    fn new(keep: usize) -> Self {
+        Self {
+            keep,
+            best: BTreeMap::new(),
+            offered: 0,
+        }
+    }
+
+    fn offer(&mut self, task: Task) {
+        self.offered += 1;
+        let place = (
+            Reverse(task.priority),
+            Reverse(task.created_at),
+            task.task_id.clone(),
+        );
+        self.best.insert(place, task);
+        if self.best.len() > self.keep {
+            self.best.pop_last();
+        }
+    }
+
+    /// The tasks in order, from `offset` on.
+    fn page_from(self, offset: usize) -> Vec<Task> {
+        self.best.into_values().skip(offset).collect()
+    }
+}
+
+/// The statement that reads a list's tasks.
+///
+/// A status is looked up in its index. [`passes`] compares the rest: Ferrosa's
+/// indexes answer "=" only, and there is none on assignee.
+fn list_query(tenant_id: &str, status: Option<&str>) -> String {
+    let status = status.map_or(String::new(), |s| format!(" AND status='{}'", esc(s)));
+    format!("SELECT {TASK_COLUMNS} FROM agent_memory.tasks WHERE tenant_id={tenant_id}{status}")
+}
+
+/// Whether a task has the assignee and priority a list asked for.
+fn passes(filter: &TaskFilter, task: &Task) -> bool {
+    filter
+        .priority_gte
+        .is_none_or(|least| task.priority >= least)
+        && filter.priority_lte.is_none_or(|most| task.priority <= most)
+        && (filter.assignee.is_none() || filter.assignee == task.assignee)
+}
+
+/// Hand every row to `visit` as it arrives.
+///
+/// One row that cannot be read fails the whole read. Leaving it out would
+/// report a board with fewer tasks and no error, and the caller could not tell
+/// "this task does not exist" from "I could not decode it".
+async fn visit_rows(
+    rows: impl Stream<Item = Result<Row>>,
+    mut visit: impl FnMut(Row) -> Result<()>,
+) -> Result<()> {
+    let mut rows = std::pin::pin!(rows.enumerate());
+    while let Some((i, row)) = rows.next().await {
+        row.and_then(&mut visit)
+            .with_context(|| format!("row {i}"))?;
+    }
+    Ok(())
 }
 
 impl TaskStore {
@@ -369,6 +447,38 @@ impl TaskStore {
                 }
             }
         }
+        // Lists are right without the index, only slower, so failing to add it
+        // must not take the board away. It is tried again on the next connect.
+        if let Err(error) = self.ensure_status_index() {
+            eprintln!("warning: task lists will be slow, the status index is missing: {error:#}");
+        }
+        Ok(())
+    }
+
+    /// Add the status index to a board that lacks it.
+    fn ensure_status_index(&self) -> Result<()> {
+        let cql = format!(
+            "SELECT index_name FROM system_schema.indexes WHERE keyspace_name = \
+             '{BOARD_KEYSPACE}' AND table_name = 'tasks'"
+        );
+        let found = cql_exec!(self.rt, &self.session, cql)
+            .context("read system_schema.indexes")?
+            .into_rows_result()
+            .context("the statement returned no rows result")?;
+        // By name: Ferrosa returns every column of this table whatever was
+        // selected.
+        let (at, _) = found
+            .column_specs()
+            .get_by_name("index_name")
+            .ok_or_else(|| anyhow!("system_schema.indexes has no index_name column"))?;
+        for row in found.rows::<Row>().context("rows result metadata")? {
+            let name = row.context("decode row")?.columns.into_iter().nth(at);
+            if col_str(name, "index_name")? == STATUS_INDEX {
+                return Ok(());
+            }
+        }
+        cql_exec!(self.rt, &self.session, CREATE_STATUS_INDEX.to_string())
+            .context(CREATE_STATUS_INDEX)?;
         Ok(())
     }
 
@@ -604,70 +714,41 @@ impl TaskStore {
         }))
     }
 
-    /// List tasks, optionally filtered by status, assignee, and priority range.
-    pub fn list_tasks(&self, filter: TaskFilter) -> Result<Vec<Task>> {
-        let mut conditions = Vec::new();
-        conditions.push(format!("tenant_id={}", self.tenant_id));
-
-        if let Some(ref s) = filter.status {
-            conditions.push(format!("status='{}'", esc(s)));
-        }
-        if let Some(ref a) = filter.assignee {
-            conditions.push(format!("assignee='{}'", esc(a)));
-        }
-        if let Some(gte) = filter.priority_gte {
-            conditions.push(format!("priority>={}", gte));
-        }
-        if let Some(lte) = filter.priority_lte {
-            conditions.push(format!("priority<={}", lte));
-        }
-
-        let where_clause = conditions.join(" AND ");
-        let limit = filter.limit.unwrap_or(100);
-        // Fetch to the bound, THEN order, THEN apply the caller's limit. Passing
-        // the limit to CQL took an arbitrary slice, because rows arrive in
-        // task_id order and created_at is not a clustering column.
-        let cql = format!(
-            "SELECT task_id, title, body, status, assignee, reviewer, priority, \
-             workspace_kind, workspace_path, created_by, origin, block_reason, result, summary, \
-             metadata, skills, related_entity_ids, created_at, updated_at \
-             FROM agent_memory.tasks WHERE {} LIMIT {} ALLOW FILTERING",
-            where_clause, MAX_FETCH_ROWS
-        );
-
-        let result = cql_exec!(self.rt, &self.session, cql).context("list_tasks SELECT")?;
-
-        let rows = select_rows(result).context("list_tasks: expected rows")?;
-        let mut tasks = parse_task_rows(rows).context("list_tasks: parse rows")?;
-        sort_newest_first(&mut tasks);
-        tasks.truncate(limit);
-        Ok(tasks)
-    }
-
-    /// As `list_tasks`, but reporting how many matched and whether the read was
-    /// cut short, so a caller can tell a complete answer from a window.
+    /// List tasks, most important first, optionally filtered by status, assignee
+    /// and priority range.
+    ///
+    /// Every match is counted and considered; only the page is kept.
     pub fn list_tasks_paged(&self, filter: TaskFilter, offset: usize) -> Result<FetchedTasks> {
         let limit = filter.limit.unwrap_or_else(default_page_limit);
-        // Ask for everything the bound allows; the window is applied here.
-        let mut unbounded = filter;
-        unbounded.limit = Some(MAX_FETCH_ROWS);
-        let mut tasks = self.list_tasks(unbounded)?;
-        let truncated = tasks.len() >= MAX_FETCH_ROWS;
-        let total = tasks.len();
-        // Most important first. `list_tasks` sorts newest-first, which answers
-        // "what changed recently"; a paged read is asking "what should I do
-        // next", and the page boundary is what makes the total order matter.
-        sort_by_priority(&mut tasks);
-        let tasks = if offset >= tasks.len() {
-            Vec::new()
-        } else {
-            tasks.split_off(offset).into_iter().take(limit).collect()
-        };
+        let mut shortlist = Shortlist::new(offset.saturating_add(limit));
+        let query = list_query(&self.tenant_id, filter.status.as_deref());
+        self.rt
+            .block_on(self.each_row(query, |row| {
+                let task = parse_task_row(row)?;
+                if passes(&filter, &task) {
+                    shortlist.offer(task);
+                }
+                Ok(())
+            }))
+            .context("list tasks")?;
         Ok(FetchedTasks {
-            tasks,
-            total,
-            truncated,
+            total: shortlist.offered,
+            tasks: shortlist.page_from(offset),
         })
+    }
+
+    /// Run a SELECT and hand over its rows as they arrive, however many.
+    async fn each_row(&self, cql: String, visit: impl FnMut(Row) -> Result<()>) -> Result<()> {
+        let query = Statement::new(cql).with_page_size(ROWS_PER_PAGE);
+        let rows = self
+            .session
+            .query_iter(query, ())
+            .await
+            .context("SELECT")?
+            .rows_stream::<Row>()
+            .context("rows result metadata")?
+            .map_err(|error| anyhow::Error::new(error).context("read the next row"));
+        visit_rows(rows, visit).await
     }
 
     /// Create a parent→child link (stored in both directions).
@@ -754,8 +835,10 @@ impl TaskStore {
         }
         for comment_id in &comment_ids {
             let cql = format!(
-                "DELETE FROM agent_memory.task_comments WHERE tenant_id={tenant} AND comment_id={comment_id}",
+                "DELETE FROM agent_memory.task_comments \
+                 WHERE tenant_id={tenant} AND task_id='{tid}' AND comment_id={comment_id}",
                 tenant = self.tenant_id,
+                tid = esc(task_id),
             );
             cql_exec!(self.rt, &self.session, cql).context("delete_task: DELETE comment")?;
         }
@@ -819,22 +902,7 @@ impl TaskStore {
 
     /// Return all non-archived tasks grouped into a kanban board.
     pub fn board(&self) -> Result<KanbanBoard> {
-        let cql = format!(
-            "SELECT task_id, title, body, status, assignee, reviewer, priority, \
-             workspace_kind, workspace_path, created_by, origin, block_reason, result, summary, \
-             metadata, skills, related_entity_ids, created_at, updated_at \
-             FROM agent_memory.tasks \
-             WHERE tenant_id={tenant} \
-             LIMIT {limit} ALLOW FILTERING",
-            tenant = self.tenant_id,
-            limit = MAX_FETCH_ROWS,
-        );
-
-        let result = cql_exec!(self.rt, &self.session, cql).context("board SELECT")?;
-
-        let rows = select_rows(result).context("board: expected rows")?;
-        let tasks = parse_task_rows(rows).context("board: parse rows")?;
-
+        let query = list_query(&self.tenant_id, None);
         let mut draft = Vec::new();
         let mut triage = Vec::new();
         let mut ready = Vec::new();
@@ -842,17 +910,21 @@ impl TaskStore {
         let mut blocked = Vec::new();
         let mut complete = Vec::new();
 
-        for task in tasks {
-            match task.status {
-                TaskStatus::Draft => draft.push(task),
-                TaskStatus::Triage => triage.push(task),
-                TaskStatus::Ready => ready.push(task),
-                TaskStatus::InProgress => in_progress.push(task),
-                TaskStatus::Blocked => blocked.push(task),
-                TaskStatus::Complete => complete.push(task),
-                TaskStatus::Archived => {}
-            }
-        }
+        self.rt
+            .block_on(self.each_row(query, |row| {
+                let task = parse_task_row(row)?;
+                match task.status {
+                    TaskStatus::Draft => draft.push(task),
+                    TaskStatus::Triage => triage.push(task),
+                    TaskStatus::Ready => ready.push(task),
+                    TaskStatus::InProgress => in_progress.push(task),
+                    TaskStatus::Blocked => blocked.push(task),
+                    TaskStatus::Complete => complete.push(task),
+                    TaskStatus::Archived => {}
+                }
+                Ok(())
+            }))
+            .context("read the board")?;
 
         // Newest first in every column. Without this the board's order was
         // task_id order -- arbitrary -- so the most recently captured work sat
@@ -887,10 +959,7 @@ impl TaskStore {
     /// The task's own row, or `Ok(None)` when the board holds no such task.
     fn fetch_task_row(&self, task_id: &str) -> Result<Option<Task>> {
         let cql = format!(
-            "SELECT task_id, title, body, status, assignee, reviewer, priority, \
-             workspace_kind, workspace_path, created_by, origin, block_reason, result, summary, \
-             metadata, skills, related_entity_ids, created_at, updated_at \
-             FROM agent_memory.tasks \
+            "SELECT {TASK_COLUMNS} FROM agent_memory.tasks \
              WHERE tenant_id={tenant} AND task_id='{tid}'",
             tenant = self.tenant_id,
             tid = esc(task_id),
@@ -926,23 +995,9 @@ fn select_rows(result: QueryResult) -> Result<Vec<Row>> {
         .context("decode row")
 }
 
-/// Parse every row of a board read, or fail the whole read.
-///
-/// Dropping the rows that would not parse (`if let Ok(task) = ...`) meant a
-/// board that had drifted from this schema simply reported fewer tasks, with no
-/// error and no count to compare against. That is the same failure as an empty
-/// answer from a dead host, one row at a time: the caller cannot tell "this task
-/// does not exist" from "I could not decode it".
-fn parse_task_rows(rows: Vec<Row>) -> Result<Vec<Task>> {
-    rows.into_iter()
-        .enumerate()
-        .map(|(i, row)| parse_task_row(row).with_context(|| format!("row {i}")))
-        .collect()
-}
-
 /// Parse a CQL row into a `Task`.
 ///
-/// Column order must match SELECT list in `fetch_task_row` / `list_tasks` / `board`.
+/// Column order must match [`TASK_COLUMNS`].
 ///
 /// Strict on purpose. A NULL in a nullable column is *data* and gets the
 /// documented default; a column that is missing or of the wrong CQL type is
@@ -1096,25 +1151,6 @@ pub const fn default_page_limit() -> usize {
     10
 }
 
-/// Most important first: priority desc, then newest, then task_id.
-///
-/// `sort_newest_first` answers "what changed recently". This answers "what
-/// should I do next", which is a different question — under recency ordering a
-/// P90 blocker filed yesterday loses to a P30 note filed this morning.
-///
-/// The task_id tiebreak is not cosmetic. Paging splits one ordering across
-/// several reads, so any pair left in an unspecified order can swap between
-/// calls, and a task that swaps across a page boundary is shown twice or never
-/// — the same reasoning `sort_newest_first` documents.
-pub(crate) fn sort_by_priority(tasks: &mut [Task]) {
-    tasks.sort_by(|a, b| {
-        b.priority
-            .cmp(&a.priority)
-            .then_with(|| b.created_at.cmp(&a.created_at))
-            .then_with(|| a.task_id.cmp(&b.task_id))
-    });
-}
-
 /// How to ask for the rest, when there is a rest.
 ///
 /// Returns `None` for a complete answer so a finished result set does not
@@ -1123,8 +1159,6 @@ pub(crate) fn sort_by_priority(tasks: &mut [Task]) {
 /// This exists because a truncated answer that does not announce itself reads
 /// as a complete one — the failure this board already hit once, when a LIMIT
 /// silently dropped recent tasks and an agent could not see its own write.
-/// `truncated` covers the MAX_FETCH_ROWS bound; this covers the caller's own
-/// page, which is far more likely to be hit.
 pub fn page_hint(total: usize, offset: usize, returned: usize) -> Option<String> {
     let shown_through = offset.saturating_add(returned);
     if shown_through >= total || returned == 0 {
@@ -1192,6 +1226,23 @@ mod tests {
         let mut row = valid_row();
         row.columns[index] = value;
         row
+    }
+
+    /// Every task in `rows`, read the way the board reads them.
+    fn read_all(rows: Vec<Row>) -> Result<Vec<Task>> {
+        let mut tasks = Vec::new();
+        let read = visit_rows(
+            futures_util::stream::iter(rows.into_iter().map(Ok)),
+            |row| {
+                tasks.push(parse_task_row(row)?);
+                Ok(())
+            },
+        );
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime")
+            .block_on(read)?;
+        Ok(tasks)
     }
 
     const STATUS: usize = 3;
@@ -1267,7 +1318,7 @@ mod tests {
             row_with(STATUS, Some(CqlValue::Text("nonsense".into()))),
             valid_row(),
         ];
-        let err = parse_task_rows(rows).expect_err("an undecodable row must fail the read");
+        let err = read_all(rows).expect_err("an undecodable row must fail the read");
         assert!(
             format!("{err:#}").contains("row 1"),
             "the error should say which row failed, got: {err:#}"
@@ -1276,7 +1327,7 @@ mod tests {
 
     #[test]
     fn all_readable_rows_are_returned() {
-        let tasks = parse_task_rows(vec![valid_row(), valid_row()]).expect("both rows readable");
+        let tasks = read_all(vec![valid_row(), valid_row()]).expect("both rows readable");
         assert_eq!(tasks.len(), 2);
     }
 
@@ -1290,76 +1341,110 @@ mod tests {
         );
     }
 
-    /// Build a task with just the fields ordering depends on.
+    /// A task with only the fields a list looks at.
     fn task_at(task_id: &str, priority: i32, created_at: i64) -> Task {
         let mut row = valid_row();
         row.columns[0] = Some(CqlValue::Text(task_id.into()));
-        row.columns[6] = Some(CqlValue::Int(priority));
-        row.columns[16] = Some(CqlValue::BigInt(created_at));
+        row.columns[PRIORITY] = Some(CqlValue::Int(priority));
+        row.columns[CREATED_AT] = Some(CqlValue::BigInt(created_at));
         parse_task_row(row).expect("valid row")
     }
 
-    /// "What should I do next" must answer by IMPORTANCE, not by recency.
-    ///
-    /// The board only had `sort_newest_first`, so a P90 blocker filed
-    /// yesterday lost to a P30 note filed this morning — the agent asking for
-    /// the most relevant next work got the most recent instead.
+    /// The ids a list shows for these (id, priority, created_at) rows.
+    fn listed(rows: &[(&str, i32, i64)], offset: usize, limit: usize) -> Vec<String> {
+        let mut shortlist = Shortlist::new(offset + limit);
+        for (task_id, priority, at) in rows {
+            shortlist.offer(task_at(task_id, *priority, *at));
+        }
+        assert_eq!(shortlist.offered, rows.len(), "every match is counted");
+        let page = shortlist.page_from(offset);
+        page.into_iter().map(|task| task.task_id).collect()
+    }
+
+    /// "What should I do next" must answer by importance, not by recency: a P90
+    /// blocker filed yesterday comes before a P30 note filed this morning.
     #[test]
     fn priority_order_puts_the_most_important_first() {
-        let mut tasks = vec![
-            task_at("t_low_new", 30, 2_000),
-            task_at("t_high_old", 90, 1_000),
-            task_at("t_mid", 50, 1_500),
+        let rows = [
+            ("t_low_new", 30, 2_000),
+            ("t_high_old", 90, 1_000),
+            ("t_mid", 50, 1_500),
         ];
-        sort_by_priority(&mut tasks);
-
-        let ids: Vec<&str> = tasks.iter().map(|t| t.task_id.as_str()).collect();
         assert_eq!(
-            ids,
+            listed(&rows, 0, 10),
             vec!["t_high_old", "t_mid", "t_low_new"],
             "highest priority first, regardless of age"
         );
     }
 
-    /// Equal priorities fall back to newest first, so the ordering still says
-    /// something useful rather than being arbitrary within a priority band.
     #[test]
     fn equal_priority_falls_back_to_newest_first() {
-        let mut tasks = vec![task_at("t_older", 70, 1_000), task_at("t_newer", 70, 2_000)];
-        sort_by_priority(&mut tasks);
-
-        let ids: Vec<&str> = tasks.iter().map(|t| t.task_id.as_str()).collect();
-        assert_eq!(ids, vec!["t_newer", "t_older"]);
+        let rows = [("t_older", 70, 1_000), ("t_newer", 70, 2_000)];
+        assert_eq!(listed(&rows, 0, 10), vec!["t_newer", "t_older"]);
     }
 
-    /// The order must be TOTAL. Paging splits one ordering across several
-    /// reads, so any pair left in an unspecified order can swap between calls
-    /// — which would show a task twice on one page and never on the next. The
-    /// existing `sort_newest_first` breaks ties on task_id for exactly this
-    /// reason; priority ordering needs the same guarantee.
     #[test]
     fn identical_priority_and_timestamp_still_have_a_stable_total_order() {
-        let ordering = |ids: [&str; 3]| {
-            let mut tasks = vec![
-                task_at(ids[0], 70, 1_000),
-                task_at(ids[1], 70, 1_000),
-                task_at(ids[2], 70, 1_000),
-            ];
-            sort_by_priority(&mut tasks);
-            tasks
-                .iter()
-                .map(|t| t.task_id.clone())
-                .collect::<Vec<String>>()
-        };
-
-        // Same three tasks presented in different input orders must come out
-        // the same way every time.
+        let ordering = |ids: [&str; 3]| listed(&ids.map(|id| (id, 70, 1_000)), 0, 10);
         assert_eq!(
             ordering(["t_b", "t_a", "t_c"]),
             ordering(["t_c", "t_b", "t_a"]),
             "tie-breaking must not depend on input order"
         );
         assert_eq!(ordering(["t_b", "t_a", "t_c"]), vec!["t_a", "t_b", "t_c"]);
+    }
+
+    /// The most important task can be the last row read, and consecutive pages
+    /// must add up to the whole order.
+    #[test]
+    fn pages_hold_the_best_of_every_row_and_join_up() {
+        let names: Vec<String> = (0..100).map(|n| format!("t_{n:03}")).collect();
+        let rows: Vec<(&str, i32, i64)> = names
+            .iter()
+            .zip(0..)
+            .map(|(name, n)| (name.as_str(), (n * 37) % 11, i64::from(n % 7)))
+            .collect();
+        let whole = listed(&rows, 0, 100);
+        assert_eq!(whole.len(), 100);
+        let paged: Vec<String> = (0..10).flat_map(|p| listed(&rows, p * 10, 10)).collect();
+        assert_eq!(paged, whole);
+        assert_eq!(listed(&rows, 100, 10), Vec::<String>::new());
+        assert_eq!(listed(&rows, 0, 0), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_rest_of_the_filter_is_applied_to_each_row() {
+        let task = |priority, assignee: Option<&str>| Task {
+            assignee: assignee.map(str::to_owned),
+            ..task_at("t_1", priority, 1)
+        };
+        let range = TaskFilter {
+            priority_gte: Some(40),
+            priority_lte: Some(60),
+            ..TaskFilter::default()
+        };
+        assert!(passes(&range, &task(40, None)) && passes(&range, &task(60, None)));
+        assert!(!passes(&range, &task(39, None)) && !passes(&range, &task(61, None)));
+        let ada = TaskFilter {
+            assignee: Some("ada".into()),
+            ..TaskFilter::default()
+        };
+        assert!(passes(&ada, &task(1, Some("ada"))));
+        assert!(!passes(&ada, &task(1, Some("bob"))) && !passes(&ada, &task(1, None)));
+        assert!(passes(&TaskFilter::default(), &task(1, None)));
+    }
+
+    #[test]
+    fn a_list_asks_for_a_status_without_a_cap_or_a_filtered_scan() {
+        let query = list_query("tenant", Some("it's"));
+        assert!(
+            query.ends_with("FROM agent_memory.tasks WHERE tenant_id=tenant AND status='it''s'"),
+            "{query}"
+        );
+        assert!(
+            list_query("tenant", None).ends_with("WHERE tenant_id=tenant"),
+            "a list without a status is the whole board"
+        );
     }
 
     /// When more matched than were returned, the caller is TOLD, in terms it

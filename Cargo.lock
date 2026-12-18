@@ -1050,6 +1050,7 @@ version = "0.21.0"
 dependencies = [
  "anyhow",
  "dirs",
+ "futures-util",
  "scylla",
  "serde",
  "serde_json",

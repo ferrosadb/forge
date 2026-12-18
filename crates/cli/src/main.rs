@@ -3576,7 +3576,8 @@ fn build_mcp_server() -> anyhow::Result<forge_mcp_server::McpServer> {
                 "tasks": rows,
                 "total": page.total,
                 "offset": offset,
-                "truncated": page.truncated,
+                // Every match is counted now. Kept for callers that read it.
+                "truncated": false,
             });
             if let Some(hint) = forge_tasks::page_hint(page.total, offset, page_len) {
                 payload["next_page"] = serde_json::Value::String(hint);
@@ -6553,16 +6554,8 @@ fn handle_task(action: TaskAction, pretty: bool) -> anyhow::Result<()> {
                 limit: Some(limit),
             };
             // stdout keeps the plain array: `frg task list | jq` depends on it, and
-            // rows are now newest-first so a --limit keeps the most recent work.
-            // Truncation goes to STDERR rather than being folded into the payload,
-            // so a capped read still says so without breaking the pipe.
+            // a --limit keeps the most important work.
             let page = store.list_tasks_paged(filter, 0)?;
-            if page.truncated {
-                eprintln!(
-                    "warning: read hit the fetch bound; {} rows scanned, so older tasks may be missing",
-                    page.total
-                );
-            }
             println!("{}", forge_shared::emit_json(&page.tasks, pretty)?);
         }
 
