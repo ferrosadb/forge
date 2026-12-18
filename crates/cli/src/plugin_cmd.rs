@@ -243,7 +243,19 @@ fn probe_mcp(command: &Path, cwd: &Path) -> anyhow::Result<String> {
         "clientInfo": {"name": "frg-plugin-verify", "version": VERSION}
     }});
     let mut stdin = child.stdin.take().context("no stdin")?;
-    writeln!(stdin, "{init}")?;
+    // A write error here is a *race*, not the failure: `frg-mcp` exits 127 when
+    // no frg is installed, and on a loaded runner it can exit before this write
+    // lands, so the write fails with EPIPE while stderr already holds the
+    // explanation ("frg is not installed, so the forge MCP server cannot
+    // start."). Propagating it reports "Broken pipe (os error 32)" instead of
+    // the child's own message, and which one you get is a coin flip — the test
+    // that asserts on the real message passed locally and failed in CI.
+    //
+    // So ignore the write error and let the existing path report: the reader
+    // thread sees EOF, `recv_timeout` fails, and the stderr text is included.
+    if let Err(err) = writeln!(stdin, "{init}") {
+        eprintln!("frg plugin install: initialize write raced the server exit: {err}");
+    }
     let stdout = child.stdout.take().context("no stdout")?;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
