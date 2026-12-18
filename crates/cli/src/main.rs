@@ -3699,19 +3699,19 @@ fn build_mcp_server() -> anyhow::Result<forge_mcp_server::McpServer> {
 
     // task_board
     register_tool!(server, "task_board",
-        "Return the kanban board with tasks grouped into columns: triage, ready, in_progress, blocked, complete. Use this to see what is in flight and what is ready before starting work, rather than listing every task. Returns the board as JSON, grouped by column.",
+        "Return the kanban board with tasks grouped into columns: triage, ready, in_progress, blocked, complete. Use this to see what is in flight and what is ready before starting work, rather than listing every task. Returns the board as JSON, grouped by column. Each column is capped (default 200 rows) and slimmed, reporting rows/total/truncated per column — on a large board the uncapped slimmed form is megabytes. Pass full=true only when you need body/result/metadata, and column_limit to raise or lower the cap.",
         serde_json::json!({
             "type": "object",
             "properties": {
                 "cql_host": {"type": "string", "description": "CQL host:port (default: 127.0.0.1:9042)"},
-                "full": {"type": "boolean", "description": "Include body, result and metadata on every row. Off by default: the full board exceeds the tool-result token limit. Use task_get for the detail of a specific task."},
+                "full": {"type": "boolean", "description": "Include body, result and metadata on every row, and do not cap the columns. Off by default: the full board exceeds the tool-result token limit. Use task_get for the detail of a specific task."},
+                "column_limit": {"type": "integer", "description": "Maximum rows per column when full is false (default 200). Each column reports its own total so a cut is visible."},
                 "debug_stop": {"type": "boolean", "description": "When true, attach a board-health alert (or fail on critical board degradation) so you stop and investigate instead of trusting a degraded board. Off by default."}
             }
         }),
         |args| {
             let store = forge_tasks::TaskStore::open(args.get("cql_host").and_then(|v| v.as_str()), None)
                 .map_err(|e| format!("{e:#}"))?;
-            let board = store.board().map_err(|e| e.to_string())?;
             // Slim rows by default. The full board was 619,574 characters for 382
             // tasks and exceeded the tool-result token limit outright, so an agent
             // could not read it without spilling to a file. task_get still
@@ -3720,8 +3720,25 @@ fn build_mcp_server() -> anyhow::Result<forge_mcp_server::McpServer> {
                 .get("full")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            let board = if full { board } else { board.slim() };
-            finish_task(&store, &args, &board)
+            if full {
+                let board = store.board().map_err(|e| e.to_string())?;
+                return finish_task(&store, &args, &board);
+            }
+            // Slimmed but not capped is still megabytes on a full board (9,624
+            // rows, 5.1 MB measured). Cap each column and report the window.
+            let limit = args
+                .get("column_limit")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize)
+                .unwrap_or(forge_tasks::BOARD_COLUMN_LIMIT);
+            let board = store
+                .board_capped(limit)
+                .map_err(|e| e.to_string())?;
+            let mut out = serde_json::to_value(&board).map_err(|e| e.to_string())?;
+            if let Some(hint) = board.hint() {
+                out["hint"] = serde_json::Value::String(hint);
+            }
+            finish_task(&store, &args, &out)
         }
     );
 

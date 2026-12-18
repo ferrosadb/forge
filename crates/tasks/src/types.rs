@@ -219,7 +219,50 @@ pub struct TaskFilter {
 // KanbanBoard
 // ---------------------------------------------------------------------------
 
+/// One row of a board column: the decision fields, with absent ones omitted.
+///
+/// See [`Task::board_row`] for why this exists rather than `Task::slim`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BoardRow {
+    pub task_id: String,
+    pub title: String,
+    pub status: TaskStatus,
+    pub priority: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assignee: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
 impl Task {
+    /// The fields a board row needs to be *decided on*, with every empty one
+    /// omitted entirely.
+    ///
+    /// [`slim`] zeroes the prose fields but still serializes them, so a row
+    /// carries ten `null`s and two `[]`s — 171 of its 535 bytes measured. At a
+    /// 200-row column that is 34 KB of the word "null". This is the shape the
+    /// board returns: no field that is absent, so a row is its content.
+    pub fn board_row(&self) -> BoardRow {
+        BoardRow {
+            task_id: self.task_id.clone(),
+            title: self.title.clone(),
+            status: self.status.clone(),
+            priority: self.priority,
+            assignee: self.assignee.clone(),
+            workspace_path: self.workspace_path.clone(),
+            block_reason: self.block_reason.clone(),
+            summary: self.summary.clone(),
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        }
+    }
+
     /// A listing-sized copy: the fields you scan a board with, without the prose.
     ///
     /// `task_board` returned 619,574 characters for 382 rows and exceeded the
@@ -335,6 +378,41 @@ mod tests {
         assert!(
             small * 4 < big,
             "slim should be far smaller: {small} vs {big}"
+        );
+    }
+
+    #[test]
+    fn a_board_row_omits_absent_fields_rather_than_serializing_nulls() {
+        // slim() zeroes the prose but still emits it, so a row carried ten
+        // nulls and two empty arrays -- 171 of its 535 bytes measured. On a
+        // 200-row column that is 34 KB of the word "null".
+        let full = task_at("t_1", 10);
+        let row = full.board_row();
+        let json = serde_json::to_string(&row).unwrap();
+
+        assert!(
+            !json.contains("null"),
+            "no field should serialize as null: {json}"
+        );
+        assert!(
+            !json.contains("\"skills\""),
+            "empty arrays are noise too: {json}"
+        );
+        assert!(json.contains("\"task_id\":\"t_1\""), "{json}");
+        assert!(json.contains("\"title\":\"task t_1\""), "{json}");
+
+        // A field that IS set survives.
+        assert!(
+            json.contains("one line that makes a listing decidable"),
+            "{json}"
+        );
+
+        let slim = serde_json::to_string(&full.slim()).unwrap();
+        assert!(
+            json.len() * 3 < slim.len() * 2,
+            "board_row must be materially smaller than slim: {} vs {}",
+            json.len(),
+            slim.len()
         );
     }
 
