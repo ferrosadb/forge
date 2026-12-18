@@ -61,18 +61,47 @@ cargo install --path crates/cli --locked
 
 ### Connect your agent
 
-Add to `~/.claude/settings.json` to expose the MCP server:
+Register the MCP server with `claude mcp add`:
+
+```sh
+claude mcp add forge -s user -- /path/to/frg --mcp
+```
+
+That writes `mcpServers.forge` into `~/.claude.json`, which is where Claude Code
+actually reads it. A `mcpServers` block in `~/.claude/settings.json` is **not
+read** — it looks right and does nothing, which is how a correctly installed
+server comes to look uninstalled.
+
+Or add it by hand to the same file:
 
 ```json
 {
   "mcpServers": {
     "forge": {
+      "type": "stdio",
       "command": "/path/to/frg",
       "args": ["--mcp"]
     }
   }
 }
 ```
+
+**One server entry, not two.** If `forge` is registered in more than one scope —
+`~/.claude.json` (user) and a project `.mcp.json` — with different commands, the
+client resolves to whichever scope it reaches first and the other entry is dead.
+`claude mcp list` warns when this happens and names both endpoints. Register the
+new binary, then remove the stale one:
+
+```sh
+claude mcp list                                    # does it report a conflict?
+claude mcp remove forge -s user                     # if the user entry is the stale one
+claude mcp add forge -s user -- /path/to/frg --mcp  # then add the current path
+```
+
+Optionally set `"alwaysLoad": true` on the entry to load forge's tools eagerly
+instead of deferring them behind tool search. It costs roughly 18k tokens of
+schema on every request, so it is worth it only where the agent is not finding
+the tools on its own.
 
 Install the Claude Code hooks, which suggest `frg digest` or `frg excerpt` before
 Claude reads a very large file:
@@ -138,12 +167,41 @@ file that changed stops the undo before anything is written. `--json` prints
 the report shapes `fmem harness plugin install --json` and `fmem harness
 migrate --json` use, with `"tool": "frg"`.
 
+### Codex configuration
+
+Codex reads MCP servers from `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.forge]
+command = "/path/to/frg"
+args = ["--mcp"]
+```
+
+Per-tool approval is set under `[mcp_servers.forge.tools.<tool>]`, and `<tool>`
+must be the name the server **advertises** — which is the `frg_`-prefixed one:
+
+```toml
+[mcp_servers.forge.tools.frg_gitlog]
+approval_mode = "approve"
+
+[mcp_servers.forge.tools.frg_outline]
+approval_mode = "approve"
+```
+
+A key naming a tool the server does not advertise is silently inert: the
+setting loads, nothing errors, and the tool falls back to the default approval
+behaviour. `frg_list` prints the current inventory, so check an approval key
+against it after an upgrade — the names changed once already, when tools moved
+under the `frg_` namespace, and a config written before that keeps the old
+keys. Each tool's advertised name is the `name` field in that list.
+
 ### Uninstall
 
 1. Remove the hooks with `frg init --global --uninstall`, and with
    `frg init --uninstall` in any project where you ran `frg init`.
 2. Delete the `forge` entry from the `mcpServers` block you added. Removing the
-   hooks leaves it in place.
+   hooks leaves it in place. For Claude Code that block is in `~/.claude.json`,
+   not `~/.claude/settings.json`.
 3. Remove the binary with `brew uninstall ferrosadb/tap/forge` or
    `cargo uninstall forge`, or delete the `frg` you downloaded.
 4. Optionally delete Forge's local data: `~/Library/Application Support/forge`
