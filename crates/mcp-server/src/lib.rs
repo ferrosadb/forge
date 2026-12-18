@@ -137,17 +137,24 @@ pub fn short_name(tool: &str) -> &str {
 /// Accepting all three is what lets the rename land without breaking a
 /// configured harness: a saved permission rule, an agent `tools:` filter or a
 /// live client still naming `mcp__forge__find_definition` keeps working.
+///
+/// The two prefixes are **independent**, so they compose: a client that
+/// qualifies the advertised wire name the way Claude Code displays it —
+/// `mcp__forge__` + `frg_grep` — must resolve too. Stripping only the outer
+/// one leaves `frg_grep`, which matches neither a registered name nor its
+/// short form, so the lookup fails with `Tool not found` for a name the
+/// client was told to use.
 pub fn canonical_tool_name(requested: &str) -> &str {
-    let stripped = requested
+    let without_server = requested
         .strip_prefix("mcp__")
         .and_then(|rest| rest.strip_prefix("forge__"))
-        .or_else(|| requested.strip_prefix("frg_"))
-        .or_else(|| requested.strip_prefix("frg."))
-        .or_else(|| requested.strip_prefix("forge_"))
         .unwrap_or(requested);
-    // The advertised name is the one word; the LONG name must still resolve, so
-    // a harness configured against the pre-shortening spelling keeps working.
-    stripped
+    // Then the tool-name prefix, whichever spelling the client used.
+    without_server
+        .strip_prefix("frg_")
+        .or_else(|| without_server.strip_prefix("frg."))
+        .or_else(|| without_server.strip_prefix("forge_"))
+        .unwrap_or(without_server)
 }
 
 // ---------------------------------------------------------------------------
@@ -1677,6 +1684,39 @@ mod tests {
 
     fn make_server() -> McpServer {
         McpServer::new("test-server", "0.1.0")
+    }
+
+    // A client displays a tool as `mcp__<server>__<advertised name>`, and the
+    // advertised name already carries the `frg_` prefix. So the fully
+    // qualified form has BOTH prefixes, and each must be stripped
+    // independently — stripping only the outer one leaves `frg_grep`, which
+    // matches neither the registered name nor its short form, and the call
+    // fails with "Tool not found" for a name the client was told to use.
+    #[test]
+    fn canonical_tool_name_strips_server_and_alias_prefixes_independently() {
+        assert_eq!(canonical_tool_name("grep"), "grep");
+        assert_eq!(canonical_tool_name("frg_grep"), "grep");
+        assert_eq!(canonical_tool_name("mcp__forge__grep"), "grep");
+        assert_eq!(canonical_tool_name("mcp__forge__frg_grep"), "grep");
+        assert_eq!(canonical_tool_name("frg.find"), "find");
+        // Pre-shortening spellings still resolve.
+        assert_eq!(
+            canonical_tool_name("mcp__forge__find_definition"),
+            "find_definition"
+        );
+        assert_eq!(canonical_tool_name("forge_find"), "find");
+    }
+
+    #[test]
+    fn a_double_prefixed_tool_name_still_dispatches() {
+        let mut server = make_server();
+        add_echo_tool(&mut server);
+        // `echo` advertises as `frg_echo`; Claude Code would show it as
+        // `mcp__forge__frg_echo`.
+        assert!(server.tool_registration("mcp__forge__frg_echo").is_some());
+        assert!(server.tool_registration("mcp__forge__echo").is_some());
+        assert!(server.tool_registration("frg_echo").is_some());
+        assert!(server.tool_registration("echo").is_some());
     }
 
     fn add_echo_tool(server: &mut McpServer) {
