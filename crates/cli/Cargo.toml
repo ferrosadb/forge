@@ -44,6 +44,7 @@ forge-devtools = { path = "../devtools" }
 forge-mermaid-validate = { path = "../mermaid-validate" }
 forge-checklist-state = { path = "../checklist-state" }
 forge-todo-extract = { path = "../todo-extract" }
+forge-content-search = { path = "../content-search" }
 forge-materialization-scan = { path = "../materialization-scan" }
 forge-secret-scan = { path = "../secret-scan" }
 forge-deps-audit = { path = "../deps-audit" }
