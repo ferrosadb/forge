@@ -609,6 +609,7 @@ dependencies = [
  "forge-checklist-state",
  "forge-cognitive-complexity",
  "forge-concurrency-scan",
+ "forge-content-search",
  "forge-coverage-gate",
  "forge-dep-tree",
  "forge-deps-audit",
@@ -701,6 +702,20 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "forge-content-search"
+version = "0.21.0"
+dependencies = [
+ "anyhow",
+ "forge-shared",
+ "globset",
+ "ignore",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

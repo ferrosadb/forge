@@ -19,6 +19,7 @@ use scylla::client::session_builder::SessionBuilder;
 use scylla::response::query_result::QueryResult;
 use scylla::statement::unprepared::Statement;
 use scylla::value::{CqlValue, Row};
+use serde::Serialize;
 use uuid::Uuid;
 
 use crate::schema::{
@@ -27,7 +28,7 @@ use crate::schema::{
     CREATE_TASK_LINKS_TABLE, STATUS_INDEX,
 };
 use crate::types::{
-    Comment, CreateTaskRequest, KanbanBoard, KanbanColumns, Task, TaskFilter, TaskOrigin,
+    BoardRow, Comment, CreateTaskRequest, KanbanBoard, KanbanColumns, Task, TaskFilter, TaskOrigin,
     TaskStatus, TaskWithLinks, UpdateTaskPatch,
 };
 
@@ -245,6 +246,113 @@ async fn visit_rows(
             .with_context(|| format!("row {i}"))?;
     }
     Ok(())
+}
+
+/// How many rows a single board column may return before it is cut.
+///
+/// `task_board` had no per-column bound at all: it returned every row the
+/// fetch bound allowed, slimmed. Measured against a live board that is
+/// 9,624 rows at ~535 bytes each = 5.1 MB of JSON, or 6.5 MB with the prose
+/// fields — for a call whose whole purpose is "what is in flight". An agent
+/// cannot read 5 MB, and a client that caps its tool output instead gets a
+/// board truncated mid-JSON (unparseable) rather than a usable window.
+///
+/// Two caps, because the columns do not cost the same. The *open* columns are
+/// what a caller decides from and are small in practice (the live board holds
+/// 26 ready, 23 in_progress, 30 blocked), so a high cap costs almost nothing
+/// and never cuts real work. `triage` and `complete` are a backlog and a
+/// history: together they were 9,545 of the 9,624 rows. Ordering is newest
+/// first, so a small cap on those shows the most recent and says what it hid.
+pub const BOARD_COLUMN_LIMIT: usize = 200;
+
+/// Cap for the backlog and history columns (`triage`, `complete`).
+///
+/// 25 newest is enough to see what was just captured or just finished; the
+/// rest is a page away through `task_list` with a status filter.
+pub const BOARD_BACKLOG_LIMIT: usize = 25;
+
+/// A board column that may have been cut, and says so.
+///
+/// Mirrors `FetchedTasks`: a capped read that reports itself is usable, one
+/// that silently returns a window is worse than an error. `total` is the count
+/// that matched before the cap, so a caller can see the window is a window.
+#[derive(Debug, Clone, Serialize)]
+pub struct BoardColumn {
+    pub rows: Vec<BoardRow>,
+    /// Rows that matched in this column before the cap was applied.
+    pub total: usize,
+    /// True when `rows.len() < total`, i.e. the column was cut.
+    pub truncated: bool,
+}
+
+impl BoardColumn {
+    /// Cut a column to `limit`, reporting how many matched before the cut.
+    fn capped(mut rows: Vec<BoardRow>, limit: usize) -> BoardColumn {
+        let total = rows.len();
+        rows.truncate(limit);
+        BoardColumn {
+            rows,
+            total,
+            truncated: total > limit,
+        }
+    }
+}
+
+/// A board read, with each column carrying its own window.
+///
+/// Same shape as `KanbanColumns` but reporting per column: a board can be
+/// mostly complete while one column is cut, and a single top-level flag would
+/// hide which one. `columns_total` is the whole-board count before any cap.
+#[derive(Debug, Clone, Serialize)]
+pub struct CappedBoard {
+    pub columns: CappedColumns,
+    /// Rows across every column before the per-column cap.
+    pub columns_total: usize,
+    /// True when any column was cut.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CappedColumns {
+    pub draft: BoardColumn,
+    pub triage: BoardColumn,
+    pub ready: BoardColumn,
+    pub in_progress: BoardColumn,
+    pub blocked: BoardColumn,
+    pub complete: BoardColumn,
+}
+
+impl CappedBoard {
+    /// A one-line hint naming the columns that were cut, or None when complete.
+    ///
+    /// Same reasoning as [`page_hint`]: a truncated answer that reads as a
+    /// complete one is the failure this board already hit.
+    pub fn hint(&self) -> Option<String> {
+        let mut cut: Vec<String> = Vec::new();
+        for (name, col) in [
+            ("draft", &self.columns.draft),
+            ("triage", &self.columns.triage),
+            ("ready", &self.columns.ready),
+            ("in_progress", &self.columns.in_progress),
+            ("blocked", &self.columns.blocked),
+            ("complete", &self.columns.complete),
+        ] {
+            if col.truncated {
+                cut.push(format!(
+                    "{name} (showing {} of {})",
+                    col.rows.len(),
+                    col.total
+                ));
+            }
+        }
+        if cut.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "Column caps applied: {}. Newest first; use task_list with a status filter to page a column.",
+            cut.join(", ")
+        ))
+    }
 }
 
 impl TaskStore {
@@ -952,6 +1060,50 @@ impl TaskStore {
         })
     }
 
+    /// As `board`, with every column slimmed and cut to
+    /// `BOARD_COLUMN_LIMIT`, reporting the window.
+    ///
+    /// This is what a caller who is *reading* the board wants: the plain
+    /// `board()` returns every row the fetch bound allows, which on the live
+    /// board is 9,624 rows and 5.1 MB of JSON. A caller that needs the
+    /// whole thing (an export, a count) can still use `board()`.
+    pub fn board_capped(&self, column_limit: usize) -> Result<CappedBoard> {
+        let board = self.board()?;
+        let cols = board.columns;
+        let total = cols.draft.len()
+            + cols.triage.len()
+            + cols.ready.len()
+            + cols.in_progress.len()
+            + cols.blocked.len()
+            + cols.complete.len();
+        let cap = |rows: Vec<Task>, limit: usize| {
+            BoardColumn::capped(rows.iter().map(Task::board_row).collect(), limit)
+        };
+        // `triage` and `complete` are a backlog and a history (9,545 of 9,624
+        // rows on the live board); the open columns are what a caller actually
+        // decides from and are small. Cap the two differently.
+        let backlog_limit = column_limit.min(BOARD_BACKLOG_LIMIT);
+        let capped = CappedColumns {
+            draft: cap(cols.draft, column_limit),
+            triage: cap(cols.triage, backlog_limit),
+            ready: cap(cols.ready, column_limit),
+            in_progress: cap(cols.in_progress, column_limit),
+            blocked: cap(cols.blocked, column_limit),
+            complete: cap(cols.complete, backlog_limit),
+        };
+        let truncated = capped.draft.truncated
+            || capped.triage.truncated
+            || capped.ready.truncated
+            || capped.in_progress.truncated
+            || capped.blocked.truncated
+            || capped.complete.truncated;
+        Ok(CappedBoard {
+            columns: capped,
+            columns_total: total,
+            truncated,
+        })
+    }
+
     // -----------------------------------------------------------------------
     // Internals
     // -----------------------------------------------------------------------
@@ -1176,6 +1328,52 @@ pub fn page_hint(total: usize, offset: usize, returned: usize) -> Option<String>
 mod tests {
     use super::*;
     use scylla::value::{CqlValue, Row};
+
+    #[test]
+    fn a_board_column_cap_reports_what_it_hid() {
+        // A truncated answer that reads as a complete one is the failure this
+        // board already hit once. A column must carry its own total.
+        let rows: Vec<BoardRow> = (0..10)
+            .map(|i| BoardRow {
+                task_id: format!("t_{i}"),
+                title: format!("task {i}"),
+                status: crate::types::TaskStatus::Triage,
+                priority: 50,
+                assignee: None,
+                workspace_path: None,
+                block_reason: None,
+                summary: None,
+                created_at: i as i64,
+                updated_at: i as i64,
+            })
+            .collect();
+        let cut = BoardColumn::capped(rows.clone(), 3);
+        assert_eq!(cut.rows.len(), 3);
+        assert_eq!(cut.total, 10, "total must be pre-cap, not post-cap");
+        assert!(cut.truncated);
+
+        // A column that fits is not marked truncated.
+        let whole = BoardColumn::capped(rows, 100);
+        assert_eq!(whole.rows.len(), 10);
+        assert_eq!(whole.total, 10);
+        assert!(!whole.truncated);
+    }
+
+    #[test]
+    fn the_board_caps_backlog_and_history_harder_than_the_open_columns() {
+        // triage (8,652) and complete (893) were 9,545 of the 9,624 rows on the
+        // live board; ready/in_progress/blocked were 79 in total. Capping them
+        // the same spent the budget on history.
+        //
+        // Both facts are about constants, so they hold at compile time and a
+        // future edit that inverts them fails the build rather than a test.
+        const {
+            assert!(BOARD_BACKLOG_LIMIT < BOARD_COLUMN_LIMIT);
+            // The open columns on the live board must fit under the open cap,
+            // or the cap would be cutting real work (30 blocked is the largest).
+            assert!(BOARD_COLUMN_LIMIT >= 30);
+        }
+    }
 
     #[test]
     fn primary_checkout_is_the_first_worktree_git_reports() {

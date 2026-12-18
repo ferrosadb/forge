@@ -747,6 +747,53 @@ enum Commands {
         #[arg(long)]
         no_gitignore: bool,
     },
+
+    /// Search file contents with bounded, structured output
+    #[command(name = "grep", alias = "content-search")]
+    Grep {
+        /// Pattern to search for (regex unless --literal)
+        #[arg(required = true)]
+        pattern: String,
+        /// Directory or file to search (default: current directory)
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Treat the pattern as literal text, not a regex
+        #[arg(long)]
+        literal: bool,
+        /// Case-insensitive matching
+        #[arg(short = 'i', long)]
+        ignore_case: bool,
+        /// Only search files whose path matches this glob (repeatable)
+        #[arg(long)]
+        include: Vec<String>,
+        /// Skip files whose path matches this glob (repeatable)
+        #[arg(long)]
+        exclude: Vec<String>,
+        /// Return per-file match counts only, with no matching lines
+        #[arg(long)]
+        summary: bool,
+        /// Maximum matching rows to return (default 200)
+        #[arg(long, default_value_t = 200)]
+        max_results: usize,
+        /// Maximum bytes of rendered result (default 16384)
+        #[arg(long, default_value_t = 16 * 1024)]
+        max_bytes: usize,
+        /// Maximum characters kept from any one matching line (default 240)
+        #[arg(long, default_value_t = 240)]
+        max_line_chars: usize,
+        /// Skip files larger than this many bytes (default 4 MiB)
+        #[arg(long, default_value_t = 4 * 1024 * 1024)]
+        max_file_bytes: u64,
+        /// Maximum matching rows kept from any one file (default 50)
+        #[arg(long, default_value_t = 50)]
+        max_per_file: usize,
+        /// Disable .gitignore / .ignore respect
+        #[arg(long)]
+        no_gitignore: bool,
+        /// Maximum traversal depth (default 20)
+        #[arg(long, default_value_t = 20)]
+        max_depth: usize,
+    },
 }
 
 #[derive(Subcommand)]
@@ -3700,19 +3747,19 @@ fn build_mcp_server() -> anyhow::Result<forge_mcp_server::McpServer> {
 
     // task_board
     register_tool!(server, "task_board",
-        "Return the kanban board with tasks grouped into columns: triage, ready, in_progress, blocked, complete. Use this to see what is in flight and what is ready before starting work, rather than listing every task. Returns the board as JSON, grouped by column.",
+        "Return the kanban board with tasks grouped into columns: triage, ready, in_progress, blocked, complete. Use this to see what is in flight and what is ready before starting work, rather than listing every task. Returns the board as JSON, grouped by column. Each column is capped (default 200 rows) and slimmed, reporting rows/total/truncated per column — on a large board the uncapped slimmed form is megabytes. Pass full=true only when you need body/result/metadata, and column_limit to raise or lower the cap.",
         serde_json::json!({
             "type": "object",
             "properties": {
                 "cql_host": {"type": "string", "description": "CQL host:port (default: 127.0.0.1:9042)"},
-                "full": {"type": "boolean", "description": "Include body, result and metadata on every row. Off by default: the full board exceeds the tool-result token limit. Use task_get for the detail of a specific task."},
+                "full": {"type": "boolean", "description": "Include body, result and metadata on every row, and do not cap the columns. Off by default: the full board exceeds the tool-result token limit. Use task_get for the detail of a specific task."},
+                "column_limit": {"type": "integer", "description": "Maximum rows per column when full is false (default 200). Each column reports its own total so a cut is visible."},
                 "debug_stop": {"type": "boolean", "description": "When true, attach a board-health alert (or fail on critical board degradation) so you stop and investigate instead of trusting a degraded board. Off by default."}
             }
         }),
         |args| {
             let store = forge_tasks::TaskStore::open(args.get("cql_host").and_then(|v| v.as_str()), None)
                 .map_err(|e| format!("{e:#}"))?;
-            let board = store.board().map_err(|e| e.to_string())?;
             // Slim rows by default. The full board was 619,574 characters for 382
             // tasks and exceeded the tool-result token limit outright, so an agent
             // could not read it without spilling to a file. task_get still
@@ -3721,8 +3768,25 @@ fn build_mcp_server() -> anyhow::Result<forge_mcp_server::McpServer> {
                 .get("full")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            let board = if full { board } else { board.slim() };
-            finish_task(&store, &args, &board)
+            if full {
+                let board = store.board().map_err(|e| e.to_string())?;
+                return finish_task(&store, &args, &board);
+            }
+            // Slimmed but not capped is still megabytes on a full board (9,624
+            // rows, 5.1 MB measured). Cap each column and report the window.
+            let limit = args
+                .get("column_limit")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize)
+                .unwrap_or(forge_tasks::BOARD_COLUMN_LIMIT);
+            let board = store
+                .board_capped(limit)
+                .map_err(|e| e.to_string())?;
+            let mut out = serde_json::to_value(&board).map_err(|e| e.to_string())?;
+            if let Some(hint) = board.hint() {
+                out["hint"] = serde_json::Value::String(hint);
+            }
+            finish_task(&store, &args, &out)
         }
     );
 
@@ -4229,6 +4293,94 @@ fn build_mcp_server() -> anyhow::Result<forge_mcp_server::McpServer> {
             };
             let out = crate::glob::collect(&cfg).map_err(|e| e.to_string())?;
             serde_json::to_string(&out).map_err(|e| e.to_string())
+        }),
+    );
+
+    // grep — bounded content search (file:line + match, capped)
+    server.register_tool(
+        forge_mcp_server::ToolDef {
+            name: "grep".to_string(),
+            description: "Search file contents and return bounded structured matches (file, line, text) — the content-search counterpart to find_definition (declaration lookup only) and glob (file discovery). Use this INSTEAD of `git grep`, `rg`, or `grep -r` in Bash: a raw grep on a large repo returns tens of kilobytes that every later request in the session pays for again. Output is capped twice (max_results rows AND max_bytes emitted) and reports truncated_reason when cut. With summary=true it returns per-file match counts and no lines — the cheapest way to answer 'where is this concentrated?'. The secret-filename denylist is always applied and cannot be disabled. A bad regex returns an error, not an empty result.".to_string(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string", "description": "Regex to search for (escaped literal when literal=true)"},
+                    "path": {"type": "string", "description": "Directory or file to search (default: current directory)", "default": "."},
+                    "literal": {"type": "boolean", "description": "Treat the pattern as literal text, not a regex", "default": false},
+                    "case_insensitive": {"type": "boolean", "description": "Case-insensitive matching", "default": false},
+                    "include": {"type": "array", "items": {"type": "string"}, "description": "Only search files whose path matches one of these globs, e.g. ['*.rs']"},
+                    "exclude": {"type": "array", "items": {"type": "string"}, "description": "Skip files whose path matches one of these globs"},
+                    "summary": {"type": "boolean", "description": "Return per-file match counts only, with no matching lines", "default": false},
+                    "max_results": {"type": "integer", "description": "Maximum matching rows to return (default 200)", "default": 200},
+                    "max_bytes": {"type": "integer", "description": "Maximum bytes of rendered result (default 16384)", "default": 16384},
+                    "max_line_chars": {"type": "integer", "description": "Maximum characters kept from any one matching line (default 240)", "default": 240},
+                    "max_file_bytes": {"type": "integer", "description": "Skip files larger than this many bytes without opening them (default 4 MiB)", "default": 4194304},
+                    "max_per_file": {"type": "integer", "description": "Maximum matching rows kept from any one file (default 50)", "default": 50},
+                    "no_gitignore": {"type": "boolean", "description": "Disable .gitignore / .ignore respect", "default": false},
+                    "max_depth": {"type": "integer", "description": "Maximum traversal depth (default 20)", "default": 20}
+                },
+                "required": ["pattern"]
+            }),
+            tier: 1,
+            annotations: Some(forge_mcp_server::ToolAnnotations { read_only: true }),
+        },
+        std::sync::Arc::new(|args| {
+            let pattern = args
+                .get("pattern")
+                .and_then(|v| v.as_str())
+                .ok_or("Missing required parameter: pattern")?
+                .to_string();
+            let str_list = |key: &str| -> Vec<String> {
+                args.get(key)
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let cfg = forge_content_search::Config {
+                pattern,
+                path: std::path::PathBuf::from(
+                    args.get("path").and_then(|v| v.as_str()).unwrap_or("."),
+                ),
+                literal: args.get("literal").and_then(|v| v.as_bool()).unwrap_or(false),
+                case_insensitive: args
+                    .get("case_insensitive")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+                include: str_list("include"),
+                exclude: str_list("exclude"),
+                summary: args.get("summary").and_then(|v| v.as_bool()).unwrap_or(false),
+                max_results: args
+                    .get("max_results")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(forge_content_search::DEFAULT_MAX_RESULTS as u64) as usize,
+                max_bytes: args
+                    .get("max_bytes")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(forge_content_search::DEFAULT_MAX_BYTES as u64) as usize,
+                max_line_chars: args
+                    .get("max_line_chars")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(forge_content_search::DEFAULT_MAX_LINE_CHARS as u64) as usize,
+                max_file_bytes: args
+                    .get("max_file_bytes")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(forge_content_search::DEFAULT_MAX_FILE_BYTES),
+                max_per_file: args
+                    .get("max_per_file")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(forge_content_search::DEFAULT_MAX_PER_FILE as u64) as usize,
+                respect_gitignore: !args
+                    .get("no_gitignore")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+                max_depth: args.get("max_depth").and_then(|v| v.as_u64()).unwrap_or(20) as usize,
+            };
+            let report = forge_content_search::search(&cfg).map_err(|e| e.to_string())?;
+            forge_content_search::render(&report, cfg.max_bytes).map_err(|e| e.to_string())
         }),
     );
 
@@ -6271,6 +6423,53 @@ fn main() -> anyhow::Result<()> {
                 no_gitignore,
                 cli.pretty,
             )?;
+        }
+
+        Commands::Grep {
+            pattern,
+            path,
+            literal,
+            ignore_case,
+            include,
+            exclude,
+            summary,
+            max_results,
+            max_bytes,
+            max_line_chars,
+            max_file_bytes,
+            max_per_file,
+            no_gitignore,
+            max_depth,
+        } => {
+            let cfg = forge_content_search::Config {
+                pattern,
+                path,
+                literal,
+                case_insensitive: ignore_case,
+                include,
+                exclude,
+                summary,
+                max_results,
+                max_bytes,
+                max_line_chars,
+                max_file_bytes,
+                max_per_file,
+                respect_gitignore: !no_gitignore,
+                max_depth,
+            };
+            let report = forge_content_search::search(&cfg)?;
+            let rendered = forge_content_search::render(&report, cfg.max_bytes)?;
+            if cli.pretty {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::from_str::<serde_json::Value>(
+                        &rendered
+                    )?)?
+                );
+            } else {
+                println!("{rendered}");
+            }
+            // The rendered string is already bounded; nothing to trim here.
         }
 
         Commands::Hook => {

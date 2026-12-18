@@ -137,17 +137,24 @@ pub fn short_name(tool: &str) -> &str {
 /// Accepting all three is what lets the rename land without breaking a
 /// configured harness: a saved permission rule, an agent `tools:` filter or a
 /// live client still naming `mcp__forge__find_definition` keeps working.
+///
+/// The two prefixes are **independent**, so they compose: a client that
+/// qualifies the advertised wire name the way Claude Code displays it —
+/// `mcp__forge__` + `frg_grep` — must resolve too. Stripping only the outer
+/// one leaves `frg_grep`, which matches neither a registered name nor its
+/// short form, so the lookup fails with `Tool not found` for a name the
+/// client was told to use.
 pub fn canonical_tool_name(requested: &str) -> &str {
-    let stripped = requested
+    let without_server = requested
         .strip_prefix("mcp__")
         .and_then(|rest| rest.strip_prefix("forge__"))
-        .or_else(|| requested.strip_prefix("frg_"))
-        .or_else(|| requested.strip_prefix("frg."))
-        .or_else(|| requested.strip_prefix("forge_"))
         .unwrap_or(requested);
-    // The advertised name is the one word; the LONG name must still resolve, so
-    // a harness configured against the pre-shortening spelling keeps working.
-    stripped
+    // Then the tool-name prefix, whichever spelling the client used.
+    without_server
+        .strip_prefix("frg_")
+        .or_else(|| without_server.strip_prefix("frg."))
+        .or_else(|| without_server.strip_prefix("forge_"))
+        .unwrap_or(without_server)
 }
 
 // ---------------------------------------------------------------------------
@@ -329,6 +336,43 @@ fn checklist_item_context(
     serde_json::to_string_pretty(&response).map_err(|error| error.to_string())
 }
 
+/// A mutation's answer: the item it changed, plus the checklist's shape.
+///
+/// `set`, `note` and `release` used to return the whole `Checklist`. That is
+/// every item with every field — measured at 30,417 characters for a
+/// one-word status change on a 60-item checklist, and 356 KB accumulated over
+/// 38 calls in one session. The caller just told the server which item it
+/// touched, so the answer is that item; the rest is a `show` away.
+///
+/// The counters are kept because they are small and they are what a caller
+/// checks after a mutation ("did that land, and what is left?").
+fn checklist_mutation_response(
+    state: forge_checklist_state::Checklist,
+    item_id: &str,
+) -> Result<String, String> {
+    let item = state
+        .items
+        .iter()
+        .find(|item| item.id == item_id)
+        .ok_or_else(|| format!("item id '{item_id}' missing from returned state"))?;
+    let mut by_status = std::collections::BTreeMap::<String, usize>::new();
+    for it in &state.items {
+        let key = serde_json::to_value(it.status)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "unknown".to_owned());
+        *by_status.entry(key).or_insert(0) += 1;
+    }
+    let response = json!({
+        "name": state.name,
+        "updated": state.updated,
+        "item": item,
+        "itemCount": state.items.len(),
+        "countsByStatus": by_status,
+    });
+    serde_json::to_string_pretty(&response).map_err(|error| error.to_string())
+}
+
 fn handle_checklist_tool(project_root: &Path, args: Value) -> Result<String, String> {
     let mode = required_string(&args, "mode")?;
     let name = || required_string(&args, "name");
@@ -423,7 +467,7 @@ fn handle_checklist_tool(project_root: &Path, args: Value) -> Result<String, Str
                     .map_err(|error| error.to_string())?;
             let state = forge_checklist_state::set(project_root, name()?, item_id()?, status)
                 .map_err(|error| error.to_string())?;
-            serde_json::to_string_pretty(&state).map_err(|error| error.to_string())
+            checklist_mutation_response(state, item_id()?)
         }
         "note" => {
             let state = forge_checklist_state::note(
@@ -433,7 +477,7 @@ fn handle_checklist_tool(project_root: &Path, args: Value) -> Result<String, Str
                 args.get("text").and_then(Value::as_str).unwrap_or(""),
             )
             .map_err(|error| error.to_string())?;
-            serde_json::to_string_pretty(&state).map_err(|error| error.to_string())
+            checklist_mutation_response(state, item_id()?)
         }
         "release" => {
             let state = forge_checklist_state::release(
@@ -443,7 +487,7 @@ fn handle_checklist_tool(project_root: &Path, args: Value) -> Result<String, Str
                 args.get("agent_id").and_then(Value::as_str),
             )
             .map_err(|error| error.to_string())?;
-            serde_json::to_string_pretty(&state).map_err(|error| error.to_string())
+            checklist_mutation_response(state, item_id()?)
         }
         "delete" => {
             let checklist_name = name()?;
@@ -1679,6 +1723,39 @@ mod tests {
         McpServer::new("test-server", "0.1.0")
     }
 
+    // A client displays a tool as `mcp__<server>__<advertised name>`, and the
+    // advertised name already carries the `frg_` prefix. So the fully
+    // qualified form has BOTH prefixes, and each must be stripped
+    // independently — stripping only the outer one leaves `frg_grep`, which
+    // matches neither the registered name nor its short form, and the call
+    // fails with "Tool not found" for a name the client was told to use.
+    #[test]
+    fn canonical_tool_name_strips_server_and_alias_prefixes_independently() {
+        assert_eq!(canonical_tool_name("grep"), "grep");
+        assert_eq!(canonical_tool_name("frg_grep"), "grep");
+        assert_eq!(canonical_tool_name("mcp__forge__grep"), "grep");
+        assert_eq!(canonical_tool_name("mcp__forge__frg_grep"), "grep");
+        assert_eq!(canonical_tool_name("frg.find"), "find");
+        // Pre-shortening spellings still resolve.
+        assert_eq!(
+            canonical_tool_name("mcp__forge__find_definition"),
+            "find_definition"
+        );
+        assert_eq!(canonical_tool_name("forge_find"), "find");
+    }
+
+    #[test]
+    fn a_double_prefixed_tool_name_still_dispatches() {
+        let mut server = make_server();
+        add_echo_tool(&mut server);
+        // `echo` advertises as `frg_echo`; Claude Code would show it as
+        // `mcp__forge__frg_echo`.
+        assert!(server.tool_registration("mcp__forge__frg_echo").is_some());
+        assert!(server.tool_registration("mcp__forge__echo").is_some());
+        assert!(server.tool_registration("frg_echo").is_some());
+        assert!(server.tool_registration("echo").is_some());
+    }
+
     fn add_echo_tool(server: &mut McpServer) {
         server.register_tool(
             ToolDef {
@@ -2371,6 +2448,73 @@ mod tests {
         let resp = server.respond_tools_call(json!(10), &params);
         assert_eq!(resp["result"]["isError"], false);
         assert_eq!(resp["result"]["content"][0]["text"], "null args ok");
+    }
+
+    #[test]
+    fn a_checklist_mutation_answers_with_the_item_not_the_whole_checklist() {
+        // set/note/release used to return the whole Checklist: 30,417
+        // characters for a one-word status change on a 60-item checklist, and
+        // 356 KB accumulated over 38 calls in one session. The caller just
+        // named the item, so the answer is that item plus the counters.
+        let temp = tempfile::TempDir::new().unwrap();
+        let handler = checklist_tool_handler(temp.path().to_path_buf());
+        let titles: Vec<String> = vec!["alpha".into(), "beta".into()]
+            .into_iter()
+            .chain((0..58).map(|i| format!("item number {i}")))
+            .collect();
+        handler(json!({
+            "mode": "create",
+            "name": "big",
+            "titles": titles,
+        }))
+        .unwrap();
+
+        let set: Value = serde_json::from_str(
+            &handler(json!({
+                "mode": "set",
+                "name": "big",
+                "item_id": "alpha",
+                "status": "completed",
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(set["item"]["id"], "alpha");
+        assert_eq!(set["item"]["status"], "completed");
+        assert_eq!(set["itemCount"], 60);
+        assert_eq!(set["countsByStatus"]["completed"], 1);
+        // The whole checklist is NOT what came back.
+        assert!(
+            set.get("items").is_none(),
+            "a mutation must not return every item: {} chars",
+            set.to_string().len()
+        );
+
+        // Same for note.
+        let noted: Value = serde_json::from_str(
+            &handler(json!({
+                "mode": "note",
+                "name": "big",
+                "item_id": "beta",
+                "text": "a short note",
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(noted["item"]["id"], "beta");
+        assert!(noted.get("items").is_none());
+
+        // And it must be materially smaller than the whole-checklist form.
+        let shown: Value =
+            serde_json::from_str(&handler(json!({"mode": "show", "name": "big"})).unwrap())
+                .unwrap();
+        let shown_len = shown.to_string().len();
+        let set_len = set.to_string().len();
+        assert!(
+            set_len * 10 < shown_len,
+            "mutation response should be far smaller: {set_len} vs show {shown_len}"
+        );
     }
 
     #[test]
