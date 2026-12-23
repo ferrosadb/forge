@@ -768,3 +768,18 @@ Counts reflect retained sites and can be capped. Complexity scores of at least
 20 count as high, including severe scores of at least 40. Findings are review
 hints, and detector matches can include fixtures and false positives. No
 matched text is included in quality reports.
+
+Pass a directory inside a checkout to `frg worktrees <dir>` to discover
+its Git root and registered linked worktrees. Use `--graph` to show local
+branches and up to 80 recent commits. Add `--focus branch` to check whether
+a different local branch strictly contains that branch's tip. Merged status
+uses the locally cached origin default, falling back to main or master.
+Refresh remote tracking refs separately if needed. With no recognized base
+the graph is read-only.
+
+After explicit review, `frg worktrees <dir> --graph --prune-confirmed NAME TIP TARGET_REF TARGET_OID`
+rechecks the displayed containment and checkout status, then atomically
+verifies the target, creates a local recovery ref and deletes the expected
+local tip. Avoid concurrent checkout operations during pruning. To restore
+a branch, use `git branch NAME RECOVERY_REF`. Remote branches, branch
+configuration and worktree directories remain untouched.

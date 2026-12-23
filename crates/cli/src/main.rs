@@ -105,6 +105,17 @@ enum Commands {
     },
     /// Inspect linked worktrees, or continuously index their Rust changes
     Worktrees {
+        /// Any directory inside the desired Git checkout
+        dir: Option<PathBuf>,
+        /// Show local branches and commit graph
+        #[arg(long, conflicts_with_all=["watch","live"])]
+        graph: bool,
+        /// Focus one local branch and check containment
+        #[arg(long, requires = "graph")]
+        focus: Option<String>,
+        /// Archive and remove a verified local branch (name tip target-ref target-oid)
+        #[arg(long, requires = "graph", num_args = 4, conflicts_with = "focus")]
+        prune_confirmed: Vec<String>,
         /// Index the current checkout and follow filesystem events
         #[arg(long, requires = "confirm")]
         watch: bool,
@@ -5005,11 +5016,15 @@ fn main() -> anyhow::Result<()> {
     match command {
         Commands::CodeStats { live, symbol } => code_explore::stats::run(live, symbol)?,
         Commands::Worktrees {
+            dir,
+            graph,
+            focus,
+            prune_confirmed,
             watch,
             all,
             confirm: _,
             live,
-        } => worktrees::run(watch, all, live)?,
+        } => worktrees::run(dir, watch, all, live, graph, focus, prune_confirmed)?,
         Commands::TestSummary => {
             let input = forge_shared::read_stdin()?;
             let summary = forge_test_summary::parser::parse(&input)?;

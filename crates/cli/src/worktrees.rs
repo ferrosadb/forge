@@ -1,5 +1,5 @@
 //! Local, read-only inventory. A merged tip does not imply a safe deletion.
-//! Never prune, checkout, or update refs on behalf of a dashboard.
+//! Explicit, guarded branch changes are isolated in branches.
 use crate::code_explore::{cache, key};
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
@@ -9,11 +9,13 @@ use std::{
     process::Command,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+mod branches;
 mod watch;
 
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     let output = Command::new("git")
         .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
         .args(["-c", "core.fsmonitor=false", "-C"])
         .arg(root)
         .args(args)
@@ -212,8 +214,19 @@ pub(crate) fn report(root: &Path) -> Result<Value> {
     }
     Ok(json!({"base":reference,"worktrees":rows,"at":now()}))
 }
-pub(crate) fn run(watch: bool, all: bool, live: bool) -> Result<()> {
-    let root = top(&std::env::current_dir()?)?;
+pub(crate) fn run(
+    dir: Option<PathBuf>,
+    watch: bool,
+    all: bool,
+    live: bool,
+    graph: bool,
+    focus: Option<String>,
+    prune: Vec<String>,
+) -> Result<()> {
+    let root = top(&dir.unwrap_or(std::env::current_dir()?))?;
+    if graph {
+        return branches::run(&root, focus, prune);
+    }
     if watch {
         return watch::run(&root, all);
     }
