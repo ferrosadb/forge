@@ -541,6 +541,27 @@ fn strip_dashboard(meta: &mut Value) {
     }
 }
 
+pub(crate) fn key(root: &Path) -> String {
+    digest(root.as_os_str().as_encoded_bytes())
+}
+pub(crate) fn digest(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut s, b| {
+            write!(s, "{b:02x}").unwrap();
+            s
+        })
+}
+pub(crate) fn cache() -> Result<std::path::PathBuf> {
+    Ok(dirs::cache_dir()
+        .context("No local cache directory")?
+        .join("forge/code"))
+}
+pub(crate) fn refresh(root: &Path, db: &CodeIndex) -> Result<Value> {
+    spool::publish(root, &key(root), db)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -714,25 +735,4 @@ fn two(){}",
         assert!(execute("code_index", json!({})).is_err());
         assert!(identifier(&json!("foo;drop")).is_err());
     }
-}
-
-pub(crate) fn key(root: &Path) -> String {
-    digest(root.as_os_str().as_encoded_bytes())
-}
-pub(crate) fn digest(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    Sha256::digest(bytes)
-        .iter()
-        .fold(String::with_capacity(64), |mut s, b| {
-            write!(s, "{b:02x}").unwrap();
-            s
-        })
-}
-pub(crate) fn cache() -> Result<std::path::PathBuf> {
-    Ok(dirs::cache_dir()
-        .context("No local cache directory")?
-        .join("forge/code"))
-}
-pub(crate) fn refresh(root: &Path, db: &CodeIndex) -> Result<Value> {
-    spool::publish(root, &key(root), db)
 }
