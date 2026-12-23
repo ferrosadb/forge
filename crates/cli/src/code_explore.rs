@@ -74,6 +74,8 @@ struct Site {
     qualified: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     local: Option<String>,
+    #[serde(skip)]
+    lexical: Option<String>,
 }
 #[derive(Default, Serialize, Deserialize)]
 struct Symbol {
@@ -111,6 +113,7 @@ impl Scan<'_> {
             symbol,
             qualified: None,
             local: None,
+            lexical: None,
         }
     }
     fn qualify(&self, id: &syn::Ident) -> String {
@@ -134,14 +137,16 @@ impl Scan<'_> {
         self.visit_block(body);
         self.owner = old;
     }
-    fn call(&mut self, id: &syn::Ident, target: Option<String>) {
+    fn call(&mut self, id: &syn::Ident, target: Option<String>, lexical: Option<String>) {
         if let Some(owner) = &self.owner {
             let mut outgoing = self.site(id, id.to_string());
             outgoing.local = Some(owner.clone());
+            outgoing.lexical = lexical.clone();
             outgoing.qualified = target.clone();
             let mut incoming = self.site(id, leaf(owner).to_owned());
             incoming.qualified = Some(owner.clone());
             incoming.local = target;
+            incoming.lexical = lexical;
             self.graph
                 .entry(leaf(owner).to_owned())
                 .or_default()
@@ -207,16 +212,29 @@ impl<'ast> Visit<'ast> for Scan<'_> {
                         .collect::<Vec<_>>()
                         .join("::")
                 });
+                let lexical = if self.scope.is_empty()
+                    || p.qself.is_some()
+                    || p.path.leading_colon.is_some()
+                    || path.first().is_some_and(|s| s.ident == "crate")
+                {
+                    None
+                } else {
+                    let relative = qualified
+                        .clone()
+                        .unwrap_or_else(|| segment.ident.to_string());
+                    Some(format!("{}::{}", self.scope.join("::"), relative))
+                };
                 self.call(
                     &segment.ident,
                     qualified.map(|q| q.strip_prefix("crate::").unwrap_or(&q).to_owned()),
+                    lexical,
                 )
             }
         }
         syn::visit::visit_expr_call(self, e)
     }
     fn visit_expr_method_call(&mut self, e: &syn::ExprMethodCall) {
-        self.call(&e.method, None);
+        self.call(&e.method, None, None);
         syn::visit::visit_expr_method_call(self, e)
     }
 }
@@ -254,6 +272,29 @@ fn scope_node(mut node: Symbol, name: &str) -> Symbol {
         });
     }
     node
+}
+
+// Resolve after the walk so file ordering cannot change edge identity.
+// Only path calls are candidates. A method receiver needs type information.
+fn resolve_lexical(graph: &mut Graph) {
+    let defined: BTreeSet<_> = graph
+        .values()
+        .flat_map(|node| &node.definitions)
+        .filter(|site| site.symbol == "fn")
+        .filter_map(|site| site.qualified.clone())
+        .collect();
+    for node in graph.values_mut() {
+        for edge in &mut node.callees {
+            if let Some(path) = edge.lexical.take().filter(|p| defined.contains(p)) {
+                edge.qualified = Some(path);
+            }
+        }
+        for edge in &mut node.callers {
+            if let Some(path) = edge.lexical.take().filter(|p| defined.contains(p)) {
+                edge.local = Some(path);
+            }
+        }
+    }
 }
 
 fn index(root: &Path) -> Result<(Graph, Value)> {
@@ -304,6 +345,7 @@ fn index(root: &Path) -> Result<(Graph, Value)> {
         !graph.is_empty(),
         "No Rust symbols found. Previous snapshot unchanged"
     );
+    resolve_lexical(&mut graph);
     let meta = json!({"files":files,"skipped_files":skipped,"symbols":graph.len(),"truncated_symbols":graph.values().filter(|s|s.truncated).count(),"indexed_unix":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs()});
     Ok((graph, meta))
 }
@@ -541,6 +583,35 @@ mod tests {
         assert_eq!(ambiguous["partial"], true);
         let impact = trace("right", None, 3, 10, read).unwrap();
         assert!(!impact.to_string().contains("start"));
+    }
+    #[test]
+    fn resolves_lexical_calls_across_module_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("src/router")).unwrap();
+        std::fs::write(
+            root.join("src/router.rs"),
+            "fn entry(){prepare(); child::parse();} fn prepare(){ready();}",
+        )
+        .unwrap();
+        std::fs::write(root.join("src/router/child.rs"), "fn parse(){decode();}").unwrap();
+        std::fs::write(
+            root.join("src/other.rs"),
+            "fn prepare(){wrong();} fn parse(){wrong();}",
+        )
+        .unwrap();
+        let (graph, _) = index(root).unwrap();
+        let read = |name: &str| Ok(serde_json::from_value(serde_json::to_value(&graph[name])?)?);
+        for target in ["ready", "decode"] {
+            assert!(trace("router::entry", Some(target), 2, 10, read).unwrap()["path"].is_array());
+        }
+        assert!(trace("router::entry", Some("wrong"), 2, 10, read).unwrap()["path"].is_null());
+        assert_eq!(
+            scope_node(read("parse").unwrap(), "router::child::parse")
+                .callers
+                .len(),
+            1
+        );
     }
     #[test]
     fn typed_paths_and_scoped_calls() {
