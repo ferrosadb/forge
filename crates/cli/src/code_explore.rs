@@ -30,7 +30,10 @@ pub fn register(server: &mut McpServer) {
                 props = json!({"confirm":{"type":"boolean","const":true}});
                 required = vec!["confirm"]
             }
-            "code_explore" => required.clear(),
+            "code_explore" => {
+                required.clear();
+                props["sites_only"] = json!({"type":"boolean","description":"For edits, return compact candidate definition and call lines grouped by file. Verify at source."});
+            }
             "code_path" => {
                 props["target"] = json!({"type":"string"});
                 required.push("target");
@@ -74,7 +77,7 @@ struct Site {
     qualified: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     local: Option<String>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     lexical: Option<String>,
 }
 #[derive(Default, Serialize, Deserialize)]
@@ -103,6 +106,7 @@ struct Scan<'a> {
     file: &'a str,
     graph: &'a mut Graph,
     scope: Vec<String>,
+    parent_import: bool,
     owner: Option<String>,
 }
 impl Scan<'_> {
@@ -160,8 +164,11 @@ impl Scan<'_> {
 }
 impl<'ast> Visit<'ast> for Scan<'_> {
     fn visit_item_mod(&mut self, item: &syn::ItemMod) {
+        let old = self.parent_import;
+        self.parent_import=item.content.as_ref().is_some_and(|(_,items)|items.iter().any(|i|matches!(i,syn::Item::Use(u) if matches!(&u.tree,syn::UseTree::Path(p) if p.ident=="super" && matches!(p.tree.as_ref(),syn::UseTree::Glob(_))))));
         self.scope.push(item.ident.to_string());
         syn::visit::visit_item_mod(self, item);
+        self.parent_import = old;
         self.scope.pop();
     }
     fn visit_item_impl(&mut self, item: &syn::ItemImpl) {
@@ -202,6 +209,22 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         syn::visit::visit_item_trait(self, i);
         self.scope.pop();
     }
+    // Only macros whose arguments are expressions. Never expand project code.
+    fn visit_macro(&mut self, mac: &syn::Macro) {
+        if !mac.path.is_ident("assert")
+            && !mac.path.is_ident("assert_eq")
+            && !mac.path.is_ident("assert_ne")
+        {
+            return;
+        }
+        if let Ok(args) = mac.parse_body_with(
+            syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+        ) {
+            for expr in &args {
+                self.visit_expr(expr);
+            }
+        }
+    }
     fn visit_expr_call(&mut self, e: &syn::ExprCall) {
         if let syn::Expr::Path(p) = e.func.as_ref() {
             if let Some(segment) = p.path.segments.last() {
@@ -222,7 +245,18 @@ impl<'ast> Visit<'ast> for Scan<'_> {
                     let relative = qualified
                         .clone()
                         .unwrap_or_else(|| segment.ident.to_string());
-                    Some(format!("{}::{}", self.scope.join("::"), relative))
+                    let mut path = format!("{}::{}", self.scope.join("::"), relative);
+                    if self.parent_import && qualified.is_none() {
+                        let parent = &self.scope[..self.scope.len() - 1];
+                        let alternate = if parent.is_empty() {
+                            relative
+                        } else {
+                            format!("{}::{relative}", parent.join("::"))
+                        };
+                        path.push('|');
+                        path.push_str(&alternate);
+                    }
+                    Some(path)
                 };
                 self.call(
                     &segment.ident,
@@ -274,81 +308,9 @@ fn scope_node(mut node: Symbol, name: &str) -> Symbol {
     node
 }
 
-// Resolve after the walk so file ordering cannot change edge identity.
-// Only path calls are candidates. A method receiver needs type information.
-fn resolve_lexical(graph: &mut Graph) {
-    let defined: BTreeSet<_> = graph
-        .values()
-        .flat_map(|node| &node.definitions)
-        .filter(|site| site.symbol == "fn")
-        .filter_map(|site| site.qualified.clone())
-        .collect();
-    for node in graph.values_mut() {
-        for edge in &mut node.callees {
-            if let Some(path) = edge.lexical.take().filter(|p| defined.contains(p)) {
-                edge.qualified = Some(path);
-            }
-        }
-        for edge in &mut node.callers {
-            if let Some(path) = edge.lexical.take().filter(|p| defined.contains(p)) {
-                edge.local = Some(path);
-            }
-        }
-    }
-}
-
-fn index(root: &Path) -> Result<(Graph, Value)> {
-    let mut graph = Graph::new();
-    let mut files = 0;
-    let mut skipped = 0;
-    let mut bytes = 0u64;
-    let walk = ignore::WalkBuilder::new(root)
-        .sort_by_file_path(|a, b| a.cmp(b))
-        .filter_entry(|e| e.file_name() != "target" && e.file_name() != "node_modules")
-        .build();
-    for item in walk {
-        let entry = item?;
-        let path = entry.path();
-        if !entry.file_type().is_some_and(|t| t.is_file())
-            || path.extension().is_none_or(|e| e != "rs")
-        {
-            continue;
-        }
-        if entry.metadata()?.len() > 4 * 1024 * 1024 {
-            skipped += 1;
-            continue;
-        }
-        bytes += entry.metadata()?.len();
-        ensure!(
-            bytes <= 128 * 1024 * 1024,
-            "Rust sources exceed 128 MiB. Index a smaller workspace. Previous snapshot unchanged"
-        );
-        let text = std::fs::read_to_string(path)?;
-        let Ok(tree) = syn::parse_file(&text) else {
-            skipped += 1;
-            continue;
-        };
-        let file = path
-            .strip_prefix(root)?
-            .to_str()
-            .context("non-UTF8 file path")?;
-        Scan {
-            graph: &mut graph,
-            file,
-            scope: module_scope(file),
-            owner: None,
-        }
-        .visit_file(&tree);
-        files += 1;
-    }
-    ensure!(
-        !graph.is_empty(),
-        "No Rust symbols found. Previous snapshot unchanged"
-    );
-    resolve_lexical(&mut graph);
-    let meta = json!({"files":files,"skipped_files":skipped,"symbols":graph.len(),"truncated_symbols":graph.values().filter(|s|s.truncated).count(),"indexed_unix":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs()});
-    Ok((graph, meta))
-}
+mod spool;
+#[cfg(test)]
+use spool::index;
 
 fn trace(
     start: &str,
@@ -360,26 +322,47 @@ fn trace(
     if Some(start) == target {
         return Ok(json!({"path":[],"partial":false}));
     }
+    // A dispatcher can have hundreds of outgoing calls but a specific
+    // leaf often has just one caller. Share the lookup budget in both directions.
+    let mut reads = 0;
+    if let Some(end) = target.filter(|name| name.contains("::") && start.contains("::")) {
+        let back = walk(end, Some(start), hops, limit, true, &mut reads, &mut read)?;
+        if back["path"].is_array() {
+            return Ok(back);
+        }
+    }
+    walk(start, target, hops, limit, false, &mut reads, &mut read)
+}
+
+fn walk(
+    start: &str,
+    target: Option<&str>,
+    hops: usize,
+    limit: usize,
+    reverse: bool,
+    reads: &mut usize,
+    read: &mut impl FnMut(&str) -> Result<Symbol>,
+) -> Result<Value> {
     let mut queue = VecDeque::from([(start.to_owned(), Vec::<Site>::new())]);
     let mut seen = BTreeSet::from([start.to_owned()]);
     let mut paths = vec![];
     let mut partial = false;
-    let mut reads = 0;
+
     while let Some((name, path)) = queue.pop_front() {
-        if reads >= 64 {
+        if *reads >= if reverse { 16 } else { 64 } {
             partial = true;
             break;
         }
         let raw = read(leaf(&name))?;
         partial |= raw.definitions.len() > 1;
         let node = scope_node(raw, &name);
-        reads += 1;
+        *reads += 1;
         partial |= node.truncated;
         if node.definitions.len() != 1 {
             partial = true;
             continue;
         }
-        let edges = if target.is_some() {
+        let edges = if target.is_some() && !reverse {
             node.callees
         } else {
             node.callers
@@ -390,8 +373,21 @@ fn trace(
                 continue;
             }
             let mut next = path.clone();
-            next.push(edge.clone());
-            if target == Some(&edge.symbol) || target == Some(peer.as_str()) {
+            let hit = target == Some(&edge.symbol) || target == Some(peer.as_str());
+            if reverse {
+                // Report the original call site in caller -> callee order.
+                let mut forward = edge;
+                forward.symbol = leaf(&name).to_string();
+                forward.local = Some(peer.clone());
+                forward.qualified = Some(name.clone());
+                next.push(forward);
+            } else {
+                next.push(edge);
+            }
+            if hit {
+                if reverse {
+                    next.reverse();
+                }
                 return Ok(json!({"path":next,"partial":partial}));
             }
             if target.is_none() {
@@ -429,6 +425,20 @@ fn identifier(value: &Value) -> Result<&str> {
     );
     Ok(s)
 }
+fn edit_sites(node: &Symbol, limit: usize, version: &str, skipped: bool) -> Result<Value> {
+    let mut files: BTreeMap<&str, BTreeSet<usize>> = BTreeMap::new();
+    for site in node.definitions.iter().chain(&node.callers).take(limit) {
+        files.entry(&site.file).or_default().insert(site.line);
+    }
+    let result = json!({"snapshot":version,"candidate_lines":files,"ambiguous":node.definitions.len()!=1,
+        "partial":skipped || node.truncated || node.definitions.len()+node.callers.len()>limit});
+    ensure!(
+        serde_json::to_vec(&result)?.len() <= 65536,
+        "Result exceeds 64KiB. Reduce limit"
+    );
+    Ok(result)
+}
+
 fn execute(op: &str, args: Value) -> Result<Value> {
     let root = std::env::current_dir()?.canonicalize()?;
     let workspace = Sha256::digest(root.as_os_str().as_encoded_bytes())
@@ -441,15 +451,7 @@ fn execute(op: &str, args: Value) -> Result<Value> {
     if op == "code_index" {
         ensure!(args["confirm"] == true, "Indexing requires confirm=true");
         let db = CodeIndex::open()?;
-        let (graph, meta) = index(&root)?;
-        db.publish(
-            &workspace,
-            graph
-                .into_iter()
-                .map(|(name, s)| Ok((name, serde_json::to_string(&s)?))),
-            meta.to_string(),
-        )?;
-        return Ok(meta);
+        return spool::publish(&root, &workspace, &db);
     }
     let tools = TOOLS[1..]
         .iter()
@@ -482,6 +484,9 @@ fn execute(op: &str, args: Value) -> Result<Value> {
             .unwrap_or_default())
     };
     let node = scope_node(read(leaf(symbol))?, symbol);
+    if op == "code_explore" && args["sites_only"] == true {
+        return edit_sites(&node, limit, &version, meta["skipped_files"] != 0);
+    }
     response["symbol"] = json!(symbol);
     response["ambiguous"] = json!(node.definitions.len() > 1);
     response["truncated"] = json!(node.truncated);
@@ -612,6 +617,50 @@ mod tests {
                 .len(),
             1
         );
+    }
+    #[test]
+    fn traces_past_wide_dispatcher_without_increasing_frontier() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut src = String::from("mod api {fn dispatch(){");
+        for n in 0..80 {
+            src.push_str(&format!("noise{n}();"));
+        }
+        src.push_str("start();} fn start(){middle();} fn middle(){end();} fn end(){}}");
+        std::fs::write(dir.path().join("lib.rs"), src).unwrap();
+        let (graph, _) = index(dir.path()).unwrap();
+        let read = |name: &str| Ok(serde_json::from_value(serde_json::to_value(&graph[name])?)?);
+        let path = trace("api::dispatch", Some("api::end"), 3, 10, read).unwrap();
+        assert_eq!(path["path"][0]["qualified"], "api::start");
+        assert_eq!(path["path"][2]["qualified"], "api::end");
+        assert!(trace("api::dispatch", Some("api::end"), 2, 10, read).unwrap()["path"].is_null());
+    }
+    #[test]
+    fn assert_arguments_follow_explicit_parent_imports() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("reader.rs"),"mod tests {use super::*;fn test(){assert!(read());assert_eq!(read(), true);}} fn read()->bool{true}").unwrap();
+        let (mut graph, _) = index(dir.path()).unwrap();
+        assert_eq!(
+            scope_node(graph.remove("read").unwrap(), "reader::read")
+                .callers
+                .len(),
+            2
+        );
+    }
+    #[test]
+    fn compact_sites_flag_hidden_results() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("lib.rs"),
+            "fn one(){two();}
+fn two(){}",
+        )
+        .unwrap();
+        let (graph, _) = index(dir.path()).unwrap();
+        let node = &graph["two"];
+        assert_eq!(edit_sites(node, 1, "v", false).unwrap()["partial"], true);
+        let result = edit_sites(node, 2, "v", false).unwrap();
+        assert_eq!(result["candidate_lines"]["lib.rs"], json!([1, 2]));
+        assert_eq!(result["partial"], false);
     }
     #[test]
     fn typed_paths_and_scoped_calls() {

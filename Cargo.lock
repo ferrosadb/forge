@@ -634,6 +634,7 @@ dependencies = [
  "jiff 1.1.1",
  "proc-macro2",
  "regex",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

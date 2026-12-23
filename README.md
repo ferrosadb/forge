@@ -730,3 +730,16 @@ older snapshots to populate this information. Path and impact queries stop
 at unresolved or ambiguous intermediate names and mark the result partial.
 The scanner uses Rust syntax and conventional module filenames. It cannot
 resolve arbitrary imports, macro expansion or dynamic dispatch.
+
+For a small edit, request `frg_code_explore` with
+`{"symbol":"parser::parse","sites_only":true,"limit":50}`. Check the returned
+file and line candidates against the working tree. Partial or ambiguous
+results need further inspection. The scanner recognizes expression arguments
+in assert, assert_eq and assert_ne, without executing macros.
+
+An explicit reindex hashes the workspace and reparses only changed Rust files.
+A private, rebuildable SQLite cache under the OS cache directory
+(`forge/code/<workspace>`) holds per-file index metadata, never source text.
+Forge streams merged symbols to Ferrosa and publishes a new snapshot only
+after all writes succeed. An unchanged scan reuses the current snapshot.
+Changing or deleting files still requires publishing a full generation.

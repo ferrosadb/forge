@@ -60,10 +60,18 @@ fn publish_and_replace_snapshot() {
         "fn entry(){work();} fn work(){leaf();} fn leaf(){}",
     )
     .unwrap();
-    run("index", json!({"confirm":true}));
+    let initial = run("index", json!({"confirm":true}));
+    assert_eq!(initial["reparsed"], 1);
+    let unchanged = run("index", json!({"confirm":true}));
+    assert_eq!(unchanged["reparsed"], 0);
+    assert_eq!(unchanged["reused"], true);
     let args = json!({"symbol":"entry","target":"leaf"});
     let first = run("path", args.clone());
     assert_eq!(first["result"]["path"].as_array().unwrap().len(), 2);
+    let compact = run("explore", json!({"symbol":"work","sites_only":true}));
+    assert_eq!(compact["snapshot"], first["snapshot"]);
+    assert_eq!(compact["candidate_lines"]["lib.rs"], json!([1]));
+    assert_eq!(compact["partial"], false);
     std::fs::write(&source, "fn entry(){} fn leaf(){}").unwrap();
     run("index", json!({"confirm":true}));
     let second = run("path", args);

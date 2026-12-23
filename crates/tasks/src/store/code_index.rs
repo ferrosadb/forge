@@ -15,8 +15,8 @@ impl CodeIndex {
         &self,
         workspace: &str,
         rows: impl Iterator<Item = Result<(String, String)>>,
-        metadata: String,
-    ) -> Result<()> {
+        metadata: impl FnOnce() -> String,
+    ) -> Result<String> {
         let db = &self.0;
         let generation = Uuid::new_v4().to_string();
         let create = !db
@@ -41,12 +41,12 @@ impl CodeIndex {
                 })
                 .await?;
             db.session
-                .execute_unpaged(&put, (workspace, version, "@metadata", metadata))
+                .execute_unpaged(&put, (workspace, version, "@metadata", metadata()))
                 .await?;
             db.session
                 .query_unpaged(PUBLISH, (workspace, version))
                 .await?;
-            Ok(())
+            Ok(generation)
         })
     }
     pub fn get(&self, workspace: &str, generation: &str, name: &str) -> Result<Option<String>> {

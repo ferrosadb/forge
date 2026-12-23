@@ -739,13 +739,18 @@ impl McpServer {
         let mut out = stdout.lock();
         let (tx, rx) = mpsc::channel();
 
+        let dispatcher = thread::current();
         thread::spawn(move || {
+            let notify = |event| {
+                let _ = tx.send(event);
+                dispatcher.unpark();
+            };
             let stdin = io::stdin();
             for line in stdin.lock().lines() {
                 let line = match line {
                     Ok(l) => l,
                     Err(e) => {
-                        let _ = tx.send(ReaderEvent::ReadError(e.to_string()));
+                        notify(ReaderEvent::ReadError(e.to_string()));
                         return;
                     }
                 };
@@ -764,18 +769,18 @@ impl McpServer {
                                 .cloned()
                                 .unwrap_or(Value::Null)
                                 .to_string();
-                            let _ = tx.send(ReaderEvent::Cancelled(request_id));
+                            notify(ReaderEvent::Cancelled(request_id));
                         } else {
-                            let _ = tx.send(ReaderEvent::Request(request));
+                            notify(ReaderEvent::Request(request));
                         }
                     }
                     Err(e) => {
-                        let _ = tx.send(ReaderEvent::Malformed(e.to_string()));
+                        notify(ReaderEvent::Malformed(e.to_string()));
                     }
                 }
             }
 
-            let _ = tx.send(ReaderEvent::Closed);
+            notify(ReaderEvent::Closed);
         });
 
         let mut pending = VecDeque::new();
@@ -929,6 +934,7 @@ impl McpServer {
         }
 
         let request_id = id.to_string();
+        let failed_id = id.clone();
         let params = params.clone();
         let reg = self
             .tool_registration(
@@ -940,6 +946,7 @@ impl McpServer {
             .cloned();
         let server_info = self.server_identity();
         let (result_tx, result_rx) = mpsc::channel();
+        let dispatcher = thread::current();
 
         thread::spawn(move || {
             let response = match reg {
@@ -958,14 +965,23 @@ impl McpServer {
                 Some(reg) => respond_tool_call(id, &reg, &params, server_info),
             };
             let _ = result_tx.send(response);
+            dispatcher.unpark();
         });
 
+        let failed = || {
+            RequestOutcome::Response(json_error(
+                failed_id.clone(),
+                -32603,
+                "Tool worker disconnected",
+            ))
+        };
         loop {
-            if let Ok(response) = result_rx.try_recv() {
-                return RequestOutcome::Response(response);
+            match result_rx.try_recv() {
+                Ok(response) => return RequestOutcome::Response(response),
+                Err(mpsc::TryRecvError::Disconnected) => return failed(),
+                Err(mpsc::TryRecvError::Empty) => {}
             }
-
-            match rx.recv_timeout(Duration::from_millis(50)) {
+            match rx.try_recv() {
                 Ok(ReaderEvent::Request(request)) => {
                     pending.push_back(ReaderEvent::Request(request))
                 }
@@ -977,9 +993,21 @@ impl McpServer {
                 }
                 Ok(ReaderEvent::Malformed(e)) => pending.push_back(ReaderEvent::Malformed(e)),
                 Ok(ReaderEvent::ReadError(e)) => pending.push_back(ReaderEvent::ReadError(e)),
-                Ok(ReaderEvent::Closed) => pending.push_back(ReaderEvent::Closed),
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(mpsc::RecvTimeoutError::Disconnected) => pending.push_back(ReaderEvent::Closed),
+                // EOF is permanent: another recv would return immediately.
+                // Drain queued requests in order, then let the outer loop exit.
+                Ok(ReaderEvent::Closed) | Err(mpsc::TryRecvError::Disconnected) => {
+                    if !matches!(pending.back(), Some(ReaderEvent::Closed)) {
+                        pending.push_back(ReaderEvent::Closed);
+                    }
+                    return result_rx
+                        .recv()
+                        .map(RequestOutcome::Response)
+                        .unwrap_or_else(|_| failed());
+                }
+                // Both producers unpark us after enqueueing. The notification
+                // survives a race with park. The timeout only guards against
+                // a producer panicking before it can send its notification.
+                Err(mpsc::TryRecvError::Empty) => thread::park_timeout(Duration::from_millis(50)),
             }
         }
     }
@@ -1737,6 +1765,37 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn eof_is_queued_only_once_while_a_tool_is_running() {
+        let mut server = make_server();
+        server.register_tool(
+            ToolDef {
+                name: "slow".into(),
+                description: "slow".into(),
+                input_schema: json!({"type":"object"}),
+                tier: 1,
+                annotations: None,
+            },
+            std::sync::Arc::new(|_| {
+                thread::sleep(Duration::from_millis(6));
+                Ok("done".to_owned())
+            }),
+        );
+        let (tx, rx) = mpsc::channel();
+        tx.send(ReaderEvent::Closed).unwrap();
+        drop(tx);
+        let mut pending = VecDeque::new();
+        let result = server.handle_request_until_cancelled(
+            json!(1),
+            "tools/call",
+            &json!({"name":"slow","arguments":{}}),
+            &rx,
+            &mut pending,
+        );
+        assert!(matches!(result, RequestOutcome::Response(_)));
+        assert_eq!(pending.len(), 1);
+        assert!(matches!(pending.front(), Some(ReaderEvent::Closed)));
+    }
     fn make_server() -> McpServer {
         McpServer::new("test-server", "0.1.0")
     }
