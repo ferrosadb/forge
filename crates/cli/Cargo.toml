@@ -9,6 +9,8 @@ name = "frg"
 path = "src/main.rs"
 
 [dependencies]
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
 clap = { workspace = true }
 anyhow = { workspace = true }
 serde = { workspace = true }
@@ -16,6 +18,8 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 ignore = { workspace = true }
 jiff = { workspace = true }
 dirs = { workspace = true }
+rusqlite = { workspace = true }
+notify = "8"
 regex = { workspace = true }
 which = "8"
 forge-test-summary = { path = "../test-summary" }

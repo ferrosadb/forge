@@ -11,12 +11,14 @@
 
 mod aliases;
 mod claude_hooks;
+mod code_explore;
 mod fmem_skill_ingest;
 mod glob;
 mod harness_files;
 mod plugin_cmd;
 mod plugin_migrate;
 mod plugin_stage;
+mod worktrees;
 
 use fmem_skill_ingest::run_fmem_skill_ingest;
 
@@ -94,6 +96,39 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Read code graph counters and optional symbol neighbors from Ferrosa
+    CodeStats {
+        #[arg(long)]
+        live: bool,
+        #[arg(long)]
+        symbol: Option<String>,
+    },
+    /// Inspect linked worktrees, or continuously index their Rust changes
+    Worktrees {
+        /// Any directory inside the desired Git checkout
+        dir: Option<PathBuf>,
+        /// Show local branches and commit graph
+        #[arg(long, conflicts_with_all=["watch","live"])]
+        graph: bool,
+        /// Focus one local branch and check containment
+        #[arg(long, requires = "graph")]
+        focus: Option<String>,
+        /// Archive and remove a verified local branch (name tip target-ref target-oid)
+        #[arg(long, requires = "graph", num_args = 4, conflicts_with = "focus")]
+        prune_confirmed: Vec<String>,
+        /// Index the current checkout and follow filesystem events
+        #[arg(long, requires = "confirm")]
+        watch: bool,
+        /// Include all linked worktrees, including newly created ones
+        #[arg(long, requires = "watch")]
+        all: bool,
+        /// Permit writing code metadata to configured Ferrosa
+        #[arg(long, requires = "watch")]
+        confirm: bool,
+        /// Stream a read-only dashboard as JSON lines
+        #[arg(long, conflicts_with = "watch")]
+        live: bool,
+    },
     /// Summarize test runner output (cargo test, pytest, jest, go test)
     TestSummary,
 
@@ -2092,6 +2127,7 @@ fn build_mcp_server() -> anyhow::Result<forge_mcp_server::McpServer> {
             .collect()
     };
     server.set_detected_stacks(detected_stacks.clone());
+    code_explore::register(&mut server);
 
     // project_detect
     register_path_tool!(
@@ -4978,6 +5014,17 @@ fn main() -> anyhow::Result<()> {
     })?;
 
     match command {
+        Commands::CodeStats { live, symbol } => code_explore::stats::run(live, symbol)?,
+        Commands::Worktrees {
+            dir,
+            graph,
+            focus,
+            prune_confirmed,
+            watch,
+            all,
+            confirm: _,
+            live,
+        } => worktrees::run(dir, watch, all, live, graph, focus, prune_confirmed)?,
         Commands::TestSummary => {
             let input = forge_shared::read_stdin()?;
             let summary = forge_test_summary::parser::parse(&input)?;

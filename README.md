@@ -703,3 +703,83 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports should follow [SECURITY
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+### Rust code exploration over MCP
+
+Start Forge in the repository you want to inspect. `frg_code_explore` shows
+snapshot status and the available operations. Clients can request the extended
+catalog with `tools/list` and `include_all: true` in params.
+
+* Run `frg_code_index` with `{"confirm":true}` to create or refresh a snapshot.
+  This writes symbol names, relative paths, line numbers and call sites to
+  `agent_memory.forge_code_v1` on the configured Ferrosa database. Check the
+  destination before indexing private code. No source bodies are stored.
+* Pass `{"symbol":"parse"}` to `frg_code_explore`, `frg_code_callers`,
+  `frg_code_callees` or `frg_code_impact`. For `frg_code_path`, also pass
+  `"target"` with the destination symbol.
+
+Snapshots are scoped to a workspace path, expire and need an explicit refresh
+after edits. Rust syntax supplies unqualified name candidates. Verify matches
+at the source, especially for trait methods and shared names. Ignored files,
+parse failures and scan limits can leave gaps. Check skipped file counts and
+truncation flags before concluding that there are no callers.
+
+Use qualified paths like `parser::parse` or `Reader::load` to narrow the
+results. Definitions and call sites report `qualified` when known. Reindex
+older snapshots to populate this information. Path and impact queries stop
+at unresolved or ambiguous intermediate names and mark the result partial.
+The scanner uses Rust syntax and conventional module filenames. It cannot
+resolve arbitrary imports, macro expansion or dynamic dispatch.
+
+For a small edit, request `frg_code_explore` with
+`{"symbol":"parser::parse","sites_only":true,"limit":50}`. Check the returned
+file and line candidates against the working tree. Partial or ambiguous
+results need further inspection. The scanner recognizes expression arguments
+in assert, assert_eq and assert_ne, without executing macros.
+
+An explicit reindex hashes the workspace and reparses only changed Rust files.
+A private, rebuildable SQLite cache under the OS cache directory
+(`forge/code/<workspace>`) holds per-file index metadata, never source text.
+Forge streams merged symbols to Ferrosa and publishes a new snapshot only
+after all writes succeed. An unchanged scan reuses the current snapshot.
+Linked Git checkouts can share a frozen first snapshot, including its local
+edits. Forge compares the whole resolved symbol against that snapshot and
+publishes only differences and explicit removals. Each checkout has its own
+head. A new baseline may be written when the old one ages out.
+
+### Live Rust code and worktree statistics
+
+Run `frg worktrees` for a local Git inventory or add `--live` for updates.
+Shared paths indicate possible editing conflicts. Verify branch contents
+and untracked files before any manual cleanup. Forge never removes a checkout.
+The tier-one `frg_code_explore` tool accepts `{"worktrees":true}` for a compact view.
+
+Run `frg worktrees --watch --confirm` to publish the current checkout's
+structural metadata to your configured Ferrosa database. Adding `--all`
+includes current and future linked worktrees until the process exits.
+This can include uncommitted symbol names and paths. Native file events
+trigger coalesced scans and a periodic scan reconciles missed changes.
+A checkout permits one watcher at a time. Stop with Ctrl-C.
+
+Use `frg code-stats --live` from the checkout root to read graph totals,
+ranked Rust functions and file-level smell counts. Add `--symbol module::name`
+for candidate definitions and call sites. Remove `--live` for one JSON record.
+Counts reflect retained sites and can be capped. Complexity scores of at least
+20 count as high, including severe scores of at least 40. Findings are review
+hints, and detector matches can include fixtures and false positives. No
+matched text is included in quality reports.
+
+Pass a directory inside a checkout to `frg worktrees <dir>` to discover
+its Git root and registered linked worktrees. Use `--graph` to show local
+branches and up to 80 recent commits. Add `--focus branch` to check whether
+a different local branch strictly contains that branch's tip. Merged status
+uses the locally cached origin default, falling back to main or master.
+Refresh remote tracking refs separately if needed. With no recognized base
+the graph is read-only.
+
+After explicit review, `frg worktrees <dir> --graph --prune-confirmed NAME TIP TARGET_REF TARGET_OID`
+rechecks the displayed containment and checkout status, then atomically
+verifies the target, creates a local recovery ref and deletes the expected
+local tip. Avoid concurrent checkout operations during pruning. To restore
+a branch, use `git branch NAME RECOVERY_REF`. Remote branches, branch
+configuration and worktree directories remain untouched.

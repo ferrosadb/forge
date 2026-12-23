@@ -16,7 +16,7 @@ pub use config::{
 };
 pub use debug_stop::{apply_debug_stop, BoardHealth, DEBUG_STOP_CRITICAL};
 pub use store::{
-    default_page_limit, page_hint, BoardColumn, CappedBoard, CappedColumns, TaskStore,
+    default_page_limit, page_hint, BoardColumn, CappedBoard, CappedColumns, CodeIndex, TaskStore,
     BOARD_BACKLOG_LIMIT, BOARD_COLUMN_LIMIT,
 };
 pub use types::{
