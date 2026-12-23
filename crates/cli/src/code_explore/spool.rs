@@ -6,7 +6,7 @@ use super::*;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::io::Read;
 
-fn open(dir: &Path) -> Result<Connection> {
+pub(super) fn open(dir: &Path) -> Result<Connection> {
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     {
@@ -14,7 +14,7 @@ fn open(dir: &Path) -> Result<Connection> {
         builder.mode(0o700);
     }
     builder.recursive(true).create(dir)?;
-    let db = Connection::open(dir.join("v2.sqlite"))?;
+    let db = Connection::open(dir.join("v3.sqlite"))?;
     db.execute_batch("PRAGMA cache_size=-4096; PRAGMA temp_store=FILE; PRAGMA mmap_size=0;
         CREATE TABLE IF NOT EXISTS files(file TEXT PRIMARY KEY,digest BLOB,valid INTEGER);
         CREATE TEMP TABLE seen(file TEXT PRIMARY KEY);
@@ -22,6 +22,7 @@ fn open(dir: &Path) -> Result<Connection> {
         CREATE INDEX IF NOT EXISTS by_file ON parts(file);
         CREATE TABLE IF NOT EXISTS defs(path TEXT,file TEXT,PRIMARY KEY(path,file)) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS defs_by_file ON defs(file);")?;
+    quality::init(&db)?;
     Ok(db)
 }
 
@@ -40,6 +41,7 @@ fn parse(file: &str, text: &str) -> Option<Graph> {
 }
 
 fn update(db: &Connection, file: &str, text: &str, digest: &[u8]) -> Result<()> {
+    quality::analyze(db, file, text)?;
     let parsed = parse(file, text);
     // The tree is gone. Its source map must not accumulate in the MCP worker.
     proc_macro2::extra::invalidate_current_thread_spans();
@@ -63,6 +65,7 @@ fn update(db: &Connection, file: &str, text: &str, digest: &[u8]) -> Result<()> 
 }
 
 fn scan(db: &Connection, root: &Path) -> Result<Value> {
+    db.execute_batch("CREATE TABLE IF NOT EXISTS receipt(head TEXT)")?;
     let mut changed = 0;
     let mut skipped = 0;
     let walk = ignore::WalkBuilder::new(root)
@@ -104,7 +107,7 @@ fn scan(db: &Connection, root: &Path) -> Result<Value> {
             changed += 1;
         }
     }
-    for table in ["parts", "defs"] {
+    for table in ["parts", "defs", "scores", "smells"] {
         db.execute(&format!("DELETE FROM {table} WHERE file IN (SELECT file FROM files EXCEPT SELECT file FROM seen)"),[])?;
     }
     let deleted = db.execute("DELETE FROM files WHERE file NOT IN seen", [])?;
@@ -116,7 +119,12 @@ fn scan(db: &Connection, root: &Path) -> Result<Value> {
     let symbols: usize =
         db.query_row("SELECT count(DISTINCT name) FROM parts", [], |r| r.get(0))?;
     ensure!(
-        symbols > 0,
+        symbols > 0
+            || (skipped + invalid == 0
+                && (deleted > 0
+                    || files > 0
+                    || db.query_row("SELECT EXISTS(SELECT 1 FROM receipt)", [], |r| r
+                        .get::<_, bool>(0))?)),
         "No Rust symbols found. Previous snapshot unchanged"
     );
     Ok(
@@ -153,18 +161,18 @@ fn merge(db: &Connection, out: &mut Symbol, part: Symbol) -> Result<()> {
     Ok(())
 }
 
-fn rows(
+pub(super) fn rows(
     db: &Connection,
     mut publish: impl FnMut(
         &mut dyn Iterator<Item = Result<(String, String)>>,
-        &std::cell::Cell<usize>,
+        &std::cell::RefCell<stats::Counts>,
     ) -> Result<()>,
 ) -> Result<usize> {
     let mut query = db.prepare("SELECT name,payload FROM parts ORDER BY name,file")?;
     let mut cursor = query
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
         .peekable();
-    let truncated = std::cell::Cell::new(0);
+    let counts = std::cell::RefCell::new(stats::Counts::default());
     let mut stream = std::iter::from_fn(|| {
         let first = cursor.next()?;
         Some((|| -> Result<_> {
@@ -175,26 +183,26 @@ fn rows(
                 let (_, value) = cursor.next().context("missing symbol")??;
                 merge(db, &mut out, serde_json::from_str(&value)?)?;
             }
-            truncated.set(truncated.get() + usize::from(out.truncated));
+            counts.borrow_mut().record(&name, &out);
             Ok((name, serde_json::to_string(&out)?))
         })())
     });
-    publish(&mut stream, &truncated)?;
-    Ok(truncated.get())
+    publish(&mut stream, &counts)?;
+    Ok(counts.into_inner().truncated)
 }
 
 pub(super) fn publish(root: &Path, workspace: &str, store: &CodeIndex) -> Result<Value> {
-    let dir = dirs::cache_dir()
-        .context("No local cache directory")?
-        .join("forge/code")
-        .join(workspace);
+    let dir = super::cache()?.join(workspace);
     let mut db = open(&dir)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS receipt(head TEXT)")?;
+
+    let start = std::time::Instant::now();
     let mut meta = scan(&tx, root)?;
+    meta["scan_ms"] = json!(start.elapsed().as_millis());
     let receipt: Option<String> = tx
         .query_row("SELECT head FROM receipt", [], |row| row.get(0))
         .optional()?;
+    let mut reused = false;
     if meta["reparsed"] == 0
         && meta["deleted"] == 0
         && receipt.is_some()
@@ -206,22 +214,29 @@ pub(super) fn publish(root: &Path, workspace: &str, store: &CodeIndex) -> Result
                 .get(workspace, current, "@metadata")?
                 .context("Snapshot expired")?,
         )?;
+        reused = saved["graph"].is_object();
         meta["indexed_unix"] = saved["indexed_unix"].clone();
         meta["truncated_symbols"] = saved["truncated_symbols"].clone();
         meta["reused"] = json!(true);
-    } else {
-        let mut version = String::new();
-        let truncated = rows(&tx, |stream, count| {
-            version = store.publish(workspace, stream, || {
-                meta["truncated_symbols"] = json!(count.get());
-                meta.to_string()
-            })?;
-            Ok(())
-        })?;
-        meta["truncated_symbols"] = json!(truncated);
-        tx.execute("DELETE FROM receipt", [])?;
-        tx.execute("INSERT INTO receipt VALUES (?)", [version])?;
+        meta["written_symbols"] = json!(0);
+        meta["snapshot"] = json!(current);
     }
+    if !reused {
+        meta.as_object_mut().unwrap().remove("reused");
+        meta.as_object_mut().unwrap().remove("snapshot");
+        meta["quality"] = quality::summary(&tx)?;
+        if let Some(previous) = store.get(workspace, "head", "@current")? {
+            if let Some(raw) = store.get(workspace, &previous, "@metadata")? {
+                let before: Value = serde_json::from_str(&raw)?;
+                meta["previous"] = json!({"snapshot":previous,"indexed_unix":before["indexed_unix"],"symbols":before["symbols"],"calls":before["graph"]["call_sites"],"smells":before["quality"]["smell_count"],"high":before["quality"]["high"]});
+            }
+        }
+        let version = super::overlay::publish(root, workspace, store, &tx, &mut meta)?;
+        tx.execute("DELETE FROM receipt", [])?;
+        tx.execute("INSERT INTO receipt VALUES (?)", [&version])?;
+        meta["snapshot"] = json!(version);
+    }
+    meta["elapsed_ms"] = json!(start.elapsed().as_millis());
     tx.commit()?;
     Ok(meta)
 }

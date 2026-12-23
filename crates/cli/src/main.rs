@@ -18,6 +18,7 @@ mod harness_files;
 mod plugin_cmd;
 mod plugin_migrate;
 mod plugin_stage;
+mod worktrees;
 
 use fmem_skill_ingest::run_fmem_skill_ingest;
 
@@ -95,6 +96,28 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Read code graph counters and optional symbol neighbors from Ferrosa
+    CodeStats {
+        #[arg(long)]
+        live: bool,
+        #[arg(long)]
+        symbol: Option<String>,
+    },
+    /// Inspect linked worktrees, or continuously index their Rust changes
+    Worktrees {
+        /// Index the current checkout and follow filesystem events
+        #[arg(long, requires = "confirm")]
+        watch: bool,
+        /// Include all linked worktrees, including newly created ones
+        #[arg(long, requires = "watch")]
+        all: bool,
+        /// Permit writing code metadata to configured Ferrosa
+        #[arg(long, requires = "watch")]
+        confirm: bool,
+        /// Stream a read-only dashboard as JSON lines
+        #[arg(long, conflicts_with = "watch")]
+        live: bool,
+    },
     /// Summarize test runner output (cargo test, pytest, jest, go test)
     TestSummary,
 
@@ -4980,6 +5003,13 @@ fn main() -> anyhow::Result<()> {
     })?;
 
     match command {
+        Commands::CodeStats { live, symbol } => code_explore::stats::run(live, symbol)?,
+        Commands::Worktrees {
+            watch,
+            all,
+            confirm: _,
+            live,
+        } => worktrees::run(watch, all, live)?,
         Commands::TestSummary => {
             let input = forge_shared::read_stdin()?;
             let summary = forge_test_summary::parser::parse(&input)?;

@@ -75,6 +75,18 @@ impl Default for DetectConfig {
 
 /// Detect smells in a single source file.
 pub fn detect(filename: &str, source: &str, config: &DetectConfig) -> SmellReport {
+    let mut result = detect_without_cognitive(filename, source, config);
+    detect_cognitive_smells(filename, source, config, &mut result.smells);
+    result
+}
+
+/// For an indexing pass that has already scored every function. The caller
+/// supplies cognitive findings from those scores rather than parsing twice.
+pub fn detect_without_cognitive(
+    filename: &str,
+    source: &str,
+    config: &DetectConfig,
+) -> SmellReport {
     let lines: Vec<&str> = source.lines().collect();
     let total_lines = lines.len();
     let mut smells = Vec::new();
@@ -145,9 +157,6 @@ pub fn detect(filename: &str, source: &str, config: &DetectConfig) -> SmellRepor
 
     // 12-factor config smells: hardcoded prompts, model IDs, API URLs
     detect_config_smells(&lines, &mut smells);
-
-    // AST-based cognitive complexity (Rust only).
-    detect_cognitive_smells(filename, source, config, &mut smells);
 
     SmellReport {
         file: filename.to_string(),

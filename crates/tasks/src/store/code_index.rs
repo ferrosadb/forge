@@ -5,7 +5,7 @@ const PUT:&str="INSERT INTO agent_memory.forge_code_v1 (workspace, generation, s
 const GET:&str="SELECT payload FROM agent_memory.forge_code_v1 WHERE workspace=? AND generation=? AND symbol=?";
 
 const CREATE: &str = "CREATE TABLE IF NOT EXISTS agent_memory.forge_code_v1 (workspace text, generation text, symbol text, payload text, PRIMARY KEY ((workspace, generation, symbol)))";
-const PUBLISH: &str = "INSERT INTO agent_memory.forge_code_v1 (workspace,generation,symbol,payload) VALUES (?, 'head', '@current', ?) USING TTL 2505600";
+const PUBLISH: &str = "INSERT INTO agent_memory.forge_code_v1 (workspace,generation,symbol,payload) VALUES (?, 'head', '@current', ?) USING TTL 1209600";
 impl CodeIndex {
     pub fn open() -> Result<Self> {
         let target = crate::resolve_board_target(None)?;

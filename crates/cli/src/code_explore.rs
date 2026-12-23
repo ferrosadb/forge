@@ -32,6 +32,7 @@ pub fn register(server: &mut McpServer) {
             }
             "code_explore" => {
                 required.clear();
+                props["worktrees"] = json!({"type":"boolean","description":"Show local linked branches and file overlaps without indexing."});
                 props["sites_only"] = json!({"type":"boolean","description":"For edits, return compact candidate definition and call lines grouped by file. Verify at source."});
             }
             "code_path" => {
@@ -308,7 +309,10 @@ fn scope_node(mut node: Symbol, name: &str) -> Symbol {
     node
 }
 
+mod overlay;
+mod quality;
 mod spool;
+pub(crate) mod stats;
 #[cfg(test)]
 use spool::index;
 
@@ -441,17 +445,32 @@ fn edit_sites(node: &Symbol, limit: usize, version: &str, skipped: bool) -> Resu
 
 fn execute(op: &str, args: Value) -> Result<Value> {
     let root = std::env::current_dir()?.canonicalize()?;
-    let workspace = Sha256::digest(root.as_os_str().as_encoded_bytes())
-        .iter()
-        .fold(String::new(), |mut s, b| {
-            use std::fmt::Write;
-            write!(s, "{b:02x}").unwrap();
-            s
-        });
+    if op == "code_explore" && args["worktrees"] == true {
+        let mut report = crate::worktrees::report(&root)?;
+        let trees = report["worktrees"]
+            .as_array_mut()
+            .context("invalid inventory")?;
+        let total = trees.len();
+        trees.truncate(args["limit"].as_u64().unwrap_or(10).clamp(1, 50) as usize);
+        for row in trees {
+            for key in ["edits", "index", "path"] {
+                row.as_object_mut().unwrap().remove(key);
+            }
+            if let Some(overlap) = row["overlap"].as_array_mut() {
+                overlap.truncate(3);
+            }
+        }
+        report["total"] = json!(total);
+        ensure!(serde_json::to_vec(&report)?.len() < 65536, "Reduce limit");
+        return Ok(report);
+    }
+    let workspace = key(&root);
     if op == "code_index" {
         ensure!(args["confirm"] == true, "Indexing requires confirm=true");
         let db = CodeIndex::open()?;
-        return spool::publish(&root, &workspace, &db);
+        let mut summary = spool::publish(&root, &workspace, &db)?;
+        strip_dashboard(&mut summary);
+        return Ok(summary);
     }
     let tools = TOOLS[1..]
         .iter()
@@ -461,10 +480,11 @@ fn execute(op: &str, args: Value) -> Result<Value> {
     let Some(version) = db.get(&workspace, "head", "@current")? else {
         return Ok(json!({"indexed":false,"next":"frg_code_index","tools":tools}));
     };
-    let meta: Value = serde_json::from_str(
+    let mut meta: Value = serde_json::from_str(
         &db.get(&workspace, &version, "@metadata")?
             .context("Snapshot expired")?,
     )?;
+    strip_dashboard(&mut meta);
     let mut response = json!({"snapshot":version,"index":meta,"resolution":"name candidates only, verify at source before editing"});
     if op == "code_explore" {
         response["tools"] = json!(tools);
@@ -475,14 +495,8 @@ fn execute(op: &str, args: Value) -> Result<Value> {
     let symbol = identifier(&args["symbol"])?;
     let limit = args["limit"].as_u64().unwrap_or(10).clamp(1, 50) as usize;
     let hops = args["hops"].as_u64().unwrap_or(3).clamp(1, 6) as usize;
-    let read = |name: &str| -> Result<Symbol> {
-        let row = db.get(&workspace, &version, name)?;
-        Ok(row
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()?
-            .unwrap_or_default())
-    };
+    let read =
+        |name: &str| -> Result<Symbol> { overlay::read(&db, &workspace, &version, &meta, name) };
     let node = scope_node(read(leaf(symbol))?, symbol);
     if op == "code_explore" && args["sites_only"] == true {
         return edit_sites(&node, limit, &version, meta["skipped_files"] != 0);
@@ -518,6 +532,13 @@ fn execute(op: &str, args: Value) -> Result<Value> {
     );
     response["result"] = result;
     Ok(response)
+}
+
+fn strip_dashboard(meta: &mut Value) {
+    if let Some(map) = meta.as_object_mut() {
+        map.remove("graph");
+        map.remove("quality");
+    }
 }
 
 #[cfg(test)]
@@ -693,4 +714,25 @@ fn two(){}",
         assert!(execute("code_index", json!({})).is_err());
         assert!(identifier(&json!("foo;drop")).is_err());
     }
+}
+
+pub(crate) fn key(root: &Path) -> String {
+    digest(root.as_os_str().as_encoded_bytes())
+}
+pub(crate) fn digest(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut s, b| {
+            write!(s, "{b:02x}").unwrap();
+            s
+        })
+}
+pub(crate) fn cache() -> Result<std::path::PathBuf> {
+    Ok(dirs::cache_dir()
+        .context("No local cache directory")?
+        .join("forge/code"))
+}
+pub(crate) fn refresh(root: &Path, db: &CodeIndex) -> Result<Value> {
+    spool::publish(root, &key(root), db)
 }

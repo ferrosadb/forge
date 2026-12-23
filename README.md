@@ -742,4 +742,29 @@ A private, rebuildable SQLite cache under the OS cache directory
 (`forge/code/<workspace>`) holds per-file index metadata, never source text.
 Forge streams merged symbols to Ferrosa and publishes a new snapshot only
 after all writes succeed. An unchanged scan reuses the current snapshot.
-Changing or deleting files still requires publishing a full generation.
+Linked Git checkouts can share a frozen first snapshot, including its local
+edits. Forge compares the whole resolved symbol against that snapshot and
+publishes only differences and explicit removals. Each checkout has its own
+head. A new baseline may be written when the old one ages out.
+
+### Live Rust code and worktree statistics
+
+Run `frg worktrees` for a local Git inventory or add `--live` for updates.
+Shared paths indicate possible editing conflicts. Verify branch contents
+and untracked files before any manual cleanup. Forge never removes a checkout.
+The tier-one `frg_code_explore` tool accepts `{"worktrees":true}` for a compact view.
+
+Run `frg worktrees --watch --confirm` to publish the current checkout's
+structural metadata to your configured Ferrosa database. Adding `--all`
+includes current and future linked worktrees until the process exits.
+This can include uncommitted symbol names and paths. Native file events
+trigger coalesced scans and a periodic scan reconciles missed changes.
+A checkout permits one watcher at a time. Stop with Ctrl-C.
+
+Use `frg code-stats --live` from the checkout root to read graph totals,
+ranked Rust functions and file-level smell counts. Add `--symbol module::name`
+for candidate definitions and call sites. Remove `--live` for one JSON record.
+Counts reflect retained sites and can be capped. Complexity scores of at least
+20 count as high, including severe scores of at least 40. Findings are review
+hints, and detector matches can include fixtures and false positives. No
+matched text is included in quality reports.

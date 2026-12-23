@@ -19,6 +19,7 @@ ignore = { workspace = true }
 jiff = { workspace = true }
 dirs = { workspace = true }
 rusqlite = { workspace = true }
+notify = "8"
 regex = { workspace = true }
 which = "8"
 forge-test-summary = { path = "../test-summary" }
