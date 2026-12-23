@@ -69,4 +69,20 @@ fn publish_and_replace_snapshot() {
     let second = run("path", args);
     assert_ne!(first["snapshot"], second["snapshot"]);
     assert!(second["result"]["path"].is_null());
+    std::fs::write(
+        &source,
+        "fn start(){a::work();} mod a {pub fn work(){left();}} mod b {pub fn work(){right();}}",
+    )
+    .unwrap();
+    run("index", json!({"confirm":true}));
+    assert_eq!(run("explore", json!({"symbol":"work"}))["ambiguous"], true);
+    assert_eq!(
+        run("callees", json!({"symbol":"b::work"}))["result"]["sites"][0]["symbol"],
+        "right"
+    );
+    assert!(run("path", json!({"symbol":"start","target":"right"}))["result"]["path"].is_null());
+    assert_eq!(
+        run("path", json!({"symbol":"start","target":"left"}))["result"]["path"][0]["qualified"],
+        "a::work"
+    );
 }

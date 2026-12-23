@@ -723,3 +723,10 @@ after edits. Rust syntax supplies unqualified name candidates. Verify matches
 at the source, especially for trait methods and shared names. Ignored files,
 parse failures and scan limits can leave gaps. Check skipped file counts and
 truncation flags before concluding that there are no callers.
+
+Use qualified paths like `parser::parse` or `Reader::load` to narrow the
+results. Definitions and call sites report `qualified` when known. Reindex
+older snapshots to populate this information. Path and impact queries stop
+at unresolved or ambiguous intermediate names and mark the result partial.
+The scanner uses Rust syntax and conventional module filenames. It cannot
+resolve arbitrary imports, macro expansion or dynamic dispatch.

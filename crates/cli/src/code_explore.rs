@@ -23,7 +23,7 @@ const TOOLS:[(&str,&str);6]=[
 
 pub fn register(server: &mut McpServer) {
     for (op, desc) in TOOLS {
-        let mut props = json!({"symbol":{"type":"string","description":"Exact unqualified identifier"},"limit":{"type":"integer","minimum":1,"maximum":50}});
+        let mut props = json!({"symbol":{"type":"string","description":"Rust identifier or qualified path, e.g. parser::parse"},"limit":{"type":"integer","minimum":1,"maximum":50}});
         let mut required = vec!["symbol"];
         match op {
             "code_index" => {
@@ -68,6 +68,12 @@ struct Site {
     symbol: String,
     file: String,
     line: usize,
+    // For an edge: qualified peer and local endpoint. Old snapshots
+    // deserialize without these and cannot cross ambiguous boundaries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    qualified: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local: Option<String>,
 }
 #[derive(Default, Serialize, Deserialize)]
 struct Symbol {
@@ -94,6 +100,7 @@ impl Symbol {
 struct Scan<'a> {
     file: &'a str,
     graph: &'a mut Graph,
+    scope: Vec<String>,
     owner: Option<String>,
 }
 impl Scan<'_> {
@@ -102,10 +109,20 @@ impl Scan<'_> {
             file: self.file.into(),
             line: id.span().start().line,
             symbol,
+            qualified: None,
+            local: None,
+        }
+    }
+    fn qualify(&self, id: &syn::Ident) -> String {
+        if self.scope.is_empty() {
+            id.to_string()
+        } else {
+            format!("{}::{id}", self.scope.join("::"))
         }
     }
     fn define(&mut self, id: &syn::Ident, kind: &str) {
-        let site = self.site(id, kind.into());
+        let mut site = self.site(id, kind.into());
+        site.qualified = Some(self.qualify(id));
         self.graph
             .entry(id.to_string())
             .or_default()
@@ -113,16 +130,20 @@ impl Scan<'_> {
     }
     fn function(&mut self, id: &syn::Ident, body: &syn::Block) {
         self.define(id, "fn");
-        let old = self.owner.replace(id.to_string());
+        let old = self.owner.replace(self.qualify(id));
         self.visit_block(body);
         self.owner = old;
     }
-    fn call(&mut self, id: &syn::Ident) {
+    fn call(&mut self, id: &syn::Ident, target: Option<String>) {
         if let Some(owner) = &self.owner {
-            let outgoing = self.site(id, id.to_string());
-            let incoming = self.site(id, owner.clone());
+            let mut outgoing = self.site(id, id.to_string());
+            outgoing.local = Some(owner.clone());
+            outgoing.qualified = target.clone();
+            let mut incoming = self.site(id, leaf(owner).to_owned());
+            incoming.qualified = Some(owner.clone());
+            incoming.local = target;
             self.graph
-                .entry(owner.clone())
+                .entry(leaf(owner).to_owned())
                 .or_default()
                 .add("out", outgoing);
             self.graph
@@ -133,6 +154,24 @@ impl Scan<'_> {
     }
 }
 impl<'ast> Visit<'ast> for Scan<'_> {
+    fn visit_item_mod(&mut self, item: &syn::ItemMod) {
+        self.scope.push(item.ident.to_string());
+        syn::visit::visit_item_mod(self, item);
+        self.scope.pop();
+    }
+    fn visit_item_impl(&mut self, item: &syn::ItemImpl) {
+        let ty = match item.self_ty.as_ref() {
+            syn::Type::Path(path) => path.path.segments.last().map(|s| s.ident.to_string()),
+            _ => None,
+        };
+        if let Some(ty) = ty {
+            self.scope.push(ty);
+            syn::visit::visit_item_impl(self, item);
+            self.scope.pop();
+        } else {
+            syn::visit::visit_item_impl(self, item);
+        }
+    }
     fn visit_item_fn(&mut self, f: &syn::ItemFn) {
         self.function(&f.sig.ident, &f.block)
     }
@@ -154,21 +193,69 @@ impl<'ast> Visit<'ast> for Scan<'_> {
     }
     fn visit_item_trait(&mut self, i: &syn::ItemTrait) {
         self.define(&i.ident, "trait");
-        syn::visit::visit_item_trait(self, i)
+        self.scope.push(i.ident.to_string());
+        syn::visit::visit_item_trait(self, i);
+        self.scope.pop();
     }
     fn visit_expr_call(&mut self, e: &syn::ExprCall) {
         if let syn::Expr::Path(p) = e.func.as_ref() {
             if let Some(segment) = p.path.segments.last() {
-                self.call(&segment.ident)
+                let path = &p.path.segments;
+                let qualified = (path.len() > 1).then(|| {
+                    path.iter()
+                        .map(|s| s.ident.to_string())
+                        .collect::<Vec<_>>()
+                        .join("::")
+                });
+                self.call(
+                    &segment.ident,
+                    qualified.map(|q| q.strip_prefix("crate::").unwrap_or(&q).to_owned()),
+                )
             }
         }
         syn::visit::visit_expr_call(self, e)
     }
     fn visit_expr_method_call(&mut self, e: &syn::ExprMethodCall) {
-        self.call(&e.method);
+        self.call(&e.method, None);
         syn::visit::visit_expr_method_call(self, e)
     }
 }
+fn module_scope(file: &str) -> Vec<String> {
+    let file = file
+        .strip_prefix("src/")
+        .or_else(|| file.rsplit_once("/src/").map(|(_, rest)| rest))
+        .unwrap_or(file);
+    let mut parts: Vec<_> = file
+        .trim_end_matches(".rs")
+        .split('/')
+        .map(str::to_owned)
+        .collect();
+    if parts
+        .last()
+        .is_some_and(|name| matches!(name.as_str(), "lib" | "main" | "mod"))
+    {
+        parts.pop();
+    }
+    parts
+}
+fn leaf(path: &str) -> &str {
+    path.rsplit("::").next().unwrap_or(path)
+}
+
+fn scope_node(mut node: Symbol, name: &str) -> Symbol {
+    if name.contains("::") {
+        let unique = node.definitions.len() == 1 && !node.truncated;
+        node.definitions
+            .retain(|d| d.qualified.as_deref() == Some(name));
+        node.callees.retain(|e| e.local.as_deref() == Some(name));
+        node.callers.retain(|e| {
+            e.local.as_deref() == Some(name)
+                || (unique && !node.definitions.is_empty() && e.local.is_none())
+        });
+    }
+    node
+}
+
 fn index(root: &Path) -> Result<(Graph, Value)> {
     let mut graph = Graph::new();
     let mut files = 0;
@@ -207,6 +294,7 @@ fn index(root: &Path) -> Result<(Graph, Value)> {
         Scan {
             graph: &mut graph,
             file,
+            scope: module_scope(file),
             owner: None,
         }
         .visit_file(&tree);
@@ -240,21 +328,28 @@ fn trace(
             partial = true;
             break;
         }
-        let node = read(&name)?;
+        let raw = read(leaf(&name))?;
+        partial |= raw.definitions.len() > 1;
+        let node = scope_node(raw, &name);
         reads += 1;
-        partial |= node.truncated || node.definitions.len() > 1;
+        partial |= node.truncated;
+        if node.definitions.len() != 1 {
+            partial = true;
+            continue;
+        }
         let edges = if target.is_some() {
             node.callees
         } else {
             node.callers
         };
         for edge in edges {
-            if !seen.insert(edge.symbol.clone()) {
+            let peer = edge.qualified.as_ref().unwrap_or(&edge.symbol).clone();
+            if !seen.insert(peer.clone()) {
                 continue;
             }
             let mut next = path.clone();
             next.push(edge.clone());
-            if target == Some(&edge.symbol) {
+            if target == Some(&edge.symbol) || target == Some(peer.as_str()) {
                 return Ok(json!({"path":next,"partial":partial}));
             }
             if target.is_none() {
@@ -265,7 +360,7 @@ fn trace(
             }
             if next.len() < hops {
                 if queue.len() < 64 {
-                    queue.push_back((edge.symbol, next))
+                    queue.push_back((peer, next))
                 } else {
                     partial = true
                 }
@@ -283,9 +378,12 @@ fn identifier(value: &Value) -> Result<&str> {
     let s = value
         .as_str()
         .context("expected an exact Rust identifier")?;
+    let s = s.strip_prefix("crate::").unwrap_or(s);
     ensure!(
-        s.len() <= 256 && syn::parse_str::<syn::Ident>(s).is_ok(),
-        "Expected an unqualified Rust identifier"
+        s.len() <= 256
+            && s.split("::")
+                .all(|part| syn::parse_str::<syn::Ident>(part).is_ok()),
+        "Expected a Rust path"
     );
     Ok(s)
 }
@@ -341,7 +439,7 @@ fn execute(op: &str, args: Value) -> Result<Value> {
             .transpose()?
             .unwrap_or_default())
     };
-    let node = read(symbol)?;
+    let node = scope_node(read(leaf(symbol))?, symbol);
     response["symbol"] = json!(symbol);
     response["ambiguous"] = json!(node.definitions.len() > 1);
     response["truncated"] = json!(node.truncated);
@@ -403,13 +501,67 @@ mod tests {
             trace("entry", Some("run"), 1, 10, read).unwrap()["path"],
             Value::Null
         );
+        let impact = trace("entry", None, 6, 10, read).unwrap();
+        let impacted = impact["paths"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|path| {
+                path.as_array().unwrap().last().unwrap()["qualified"]
+                    .as_str()
+                    .unwrap()
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(impacted, BTreeSet::from(["run", "one::work", "two::work"]));
+    }
+    #[test]
+    fn traversal_does_not_join_unrelated_definitions() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("lib.rs"),
+            r#"
+            fn start(){a::work();}
+            fn unclear(x: T){x.work();}
+            mod a { pub fn work(){left();} }
+            mod b { pub fn work(){right();} }
+            fn right(){} fn left(){}
+        "#,
+        )
+        .unwrap();
+        let (graph, _) = index(dir.path()).unwrap();
+        let read = |name: &str| Ok(serde_json::from_value(serde_json::to_value(&graph[name])?)?);
+        let bad = trace("start", Some("right"), 3, 10, read).unwrap();
+        assert!(bad["path"].is_null(), "{bad}");
         assert_eq!(
-            trace("entry", None, 6, 10, read).unwrap()["paths"]
-                .as_array()
-                .unwrap()
-                .len(),
-            2
+            trace("start", Some("left"), 2, 10, read).unwrap()["path"][1]["symbol"],
+            "left"
         );
+        let ambiguous = trace("unclear", Some("right"), 3, 10, read).unwrap();
+        assert!(ambiguous["path"].is_null());
+        assert_eq!(ambiguous["partial"], true);
+        let impact = trace("right", None, 3, 10, read).unwrap();
+        assert!(!impact.to_string().contains("start"));
+    }
+    #[test]
+    fn typed_paths_and_scoped_calls() {
+        assert_eq!(module_scope("src/parser/mod.rs"), ["parser"]);
+        assert_eq!(module_scope("some/src/parser.rs"), ["parser"]);
+        assert_eq!(module_scope("othersrc/lib.rs"), ["othersrc"]);
+        assert_eq!(
+            identifier(&json!("crate::parser::parse")).unwrap(),
+            "parser::parse"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("lib.rs"),"struct A; struct B; impl A {fn go(){one();}} impl B{fn go(){two();}} fn start(){crate::A::go();}").unwrap();
+        let (graph, _) = index(dir.path()).unwrap();
+        let read = |name: &str| Ok(serde_json::from_value(serde_json::to_value(&graph[name])?)?);
+        assert_eq!(
+            trace("start", Some("one"), 2, 10, read).unwrap()["path"][1]["symbol"],
+            "one"
+        );
+        assert!(trace("start", Some("two"), 2, 10, read).unwrap()["path"].is_null());
+        assert_eq!(scope_node(read("go").unwrap(), "A::go").callers.len(), 1);
+        assert!(scope_node(read("go").unwrap(), "B::go").callers.is_empty());
     }
     #[test]
     fn exploration_is_the_only_default_and_index_requires_confirmation() {
