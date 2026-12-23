@@ -17,10 +17,10 @@ forge-shared = { path = "../shared" }
 forge-secret-scan = { path = "../secret-scan" }
 forge-secret-patterns = { path = "../secret-patterns" }
 forge-fmem-client = { path = "../fmem-client" }
-which = "7"
+which = "8"
 ureq = { version = "3", features = ["json"] }
 walkdir = "2"
-serde-saphyr = { version = "2", default-features = false, features = ["deserialize"] }
+serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
 sha2 = "0.11"
 hex = "0.4"
 thiserror = "2"
