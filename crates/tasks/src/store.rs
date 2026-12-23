@@ -388,45 +388,9 @@ impl TaskStore {
         target: &crate::config::BoardTarget,
         tenant_id: Option<&str>,
     ) -> Result<Self> {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .context("build tokio runtime")?;
-
-        let hosts = target.hosts.clone();
-        // Every failure below names the contact points actually tried, AND which
-        // configuration supplied them and the credential, and the role. Without
-        // it the operator is told "Authentication failed - bad credentials" and
-        // has no way to know WHICH host or WHOSE credential that was -- the flag,
-        // the environment, the project config, the global config or the built-in
-        // development default may each have supplied them (t_84fde1ee). The
-        // description is in the OUTERMOST context because MCP tools report only
-        // the top-level message.
-        let contacted = hosts.join(", ");
+        let store = Self::connect_raw(target, tenant_id)?;
+        let contacted = target.hosts.join(", ");
         let provenance = target.describe();
-        let credential = &target.credential;
-        let session: Session = rt
-            .block_on(async {
-                SessionBuilder::new()
-                    .known_nodes(&hosts)
-                    .user(credential.username(), credential.password())
-                    .build()
-                    .await
-            })
-            .with_context(|| {
-                format!(
-                    "cannot reach the task board at {contacted} as role {} (CQL contact points \
-                     tried) -- {provenance}",
-                    credential.username()
-                )
-            })?;
-
-        let session = Arc::new(session);
-        let store = Self {
-            rt,
-            session,
-            tenant_id: tenant_id.unwrap_or(TENANT_ID).to_string(),
-        };
         // Report the cause the cluster actually gave. The previous wording told
         // every failure that the keyspace was not usable and to create it --
         // advice that is wrong for a timeout, wrong for a permission problem,
@@ -1323,6 +1287,53 @@ pub fn page_hint(total: usize, offset: usize, returned: usize) -> Option<String>
         total - shown_through,
     ))
 }
+
+impl TaskStore {
+    fn connect_raw(target: &crate::config::BoardTarget, tenant_id: Option<&str>) -> Result<Self> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .context("build tokio runtime")?;
+
+        let hosts = target.hosts.clone();
+        // Every failure below names the contact points actually tried, AND which
+        // configuration supplied them and the credential, and the role. Without
+        // it the operator is told "Authentication failed - bad credentials" and
+        // has no way to know WHICH host or WHOSE credential that was -- the flag,
+        // the environment, the project config, the global config or the built-in
+        // development default may each have supplied them (t_84fde1ee). The
+        // description is in the OUTERMOST context because MCP tools report only
+        // the top-level message.
+        let contacted = hosts.join(", ");
+        let provenance = target.describe();
+        let credential = &target.credential;
+        let session: Session = rt
+            .block_on(async {
+                SessionBuilder::new()
+                    .known_nodes(&hosts)
+                    .user(credential.username(), credential.password())
+                    .build()
+                    .await
+            })
+            .with_context(|| {
+                format!(
+                    "cannot reach the task board at {contacted} as role {} (CQL contact points \
+                     tried) -- {provenance}",
+                    credential.username()
+                )
+            })?;
+
+        let session = Arc::new(session);
+        let store = Self {
+            rt,
+            session,
+            tenant_id: tenant_id.unwrap_or(TENANT_ID).to_string(),
+        };
+        Ok(store)
+    }
+}
+mod code_index;
+pub use code_index::CodeIndex;
 
 #[cfg(test)]
 mod tests {

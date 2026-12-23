@@ -11,6 +11,7 @@
 
 mod aliases;
 mod claude_hooks;
+mod code_explore;
 mod fmem_skill_ingest;
 mod glob;
 mod harness_files;
@@ -2092,6 +2093,7 @@ fn build_mcp_server() -> anyhow::Result<forge_mcp_server::McpServer> {
             .collect()
     };
     server.set_detected_stacks(detected_stacks.clone());
+    code_explore::register(&mut server);
 
     // project_detect
     register_path_tool!(

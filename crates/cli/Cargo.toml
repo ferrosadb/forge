@@ -9,6 +9,8 @@ name = "frg"
 path = "src/main.rs"
 
 [dependencies]
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
 clap = { workspace = true }
 anyhow = { workspace = true }
 serde = { workspace = true }

@@ -716,6 +716,23 @@ impl McpServer {
             .collect()
     }
 
+    fn request_defs(&self, params: &Value) -> Vec<ToolDef> {
+        let mut defs = self.advertised_defs(&self.detected_stacks);
+        if params["include_all"] == true {
+            defs.extend(
+                self.tools
+                    .iter()
+                    .map(|t| &t.def)
+                    .filter(|d| d.tier == 2 && d.name.starts_with("code_"))
+                    .map(|d| ToolDef {
+                        name: wire_name(&d.name),
+                        ..d.clone()
+                    }),
+            );
+        }
+        defs
+    }
+
     /// Run the server loop: read JSONL from stdin, write JSONL to stdout.
     pub fn run(&self) -> Result<()> {
         let stdout = io::stdout();
@@ -868,11 +885,11 @@ impl McpServer {
             "initialize" => self.respond_initialize(id),
             "tools/list" if body_protocol_version(params).is_some() => {
                 match validate_modern_stdio_request(Some(&id), params) {
-                    Ok(()) => self.respond_tools_list(id),
+                    Ok(()) => self.respond_tools_list(id, params),
                     Err(error) => json_error_with_data(id, error.code, &error.message, error.data),
                 }
             }
-            "tools/list" => self.respond_tools_list_legacy(id),
+            "tools/list" => self.respond_tools_list_legacy(id, params),
             "tools/call" if body_protocol_version(params).is_some() => {
                 match validate_modern_stdio_request(Some(&id), params) {
                     Ok(()) => self.respond_tools_call(id, params),
@@ -890,7 +907,7 @@ impl McpServer {
     fn handle_modern_request(&self, id: Value, method: &str, params: &Value) -> Value {
         match method {
             "server/discover" => self.respond_server_discover(id),
-            "tools/list" => self.respond_tools_list_legacy(id),
+            "tools/list" => self.respond_tools_list_legacy(id, params),
             "tools/call" => self.respond_tools_call_legacy(id, params),
             _ => {
                 eprintln!("[mcp-server] unknown modern method: {method}");
@@ -1020,8 +1037,8 @@ impl McpServer {
     /// (`2026-07-28`) additions. A legacy client that receives them is being
     /// served a shape for a version it never agreed to — so the tool set is
     /// identical to the modern path's, and only the envelope differs.
-    fn respond_tools_list_legacy(&self, id: Value) -> Value {
-        let defs = self.advertised_defs(&self.detected_stacks);
+    fn respond_tools_list_legacy(&self, id: Value, params: &Value) -> Value {
+        let defs = self.request_defs(params);
         json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -1041,8 +1058,8 @@ impl McpServer {
         resp
     }
 
-    fn respond_tools_list(&self, id: Value) -> Value {
-        let defs = self.advertised_defs(&self.detected_stacks);
+    fn respond_tools_list(&self, id: Value, params: &Value) -> Value {
+        let defs = self.request_defs(params);
         json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -1639,6 +1656,7 @@ enum RequestOutcome {
 /// Check if a tier-2 tool matches any of the detected project stacks.
 fn is_tool_for_stacks(tool_name: &str, stacks: &[String]) -> bool {
     let required_stacks: &[&str] = match tool_name {
+        name if name.starts_with("code_") => return false,
         "cargo" | "clippy" => &["rust"],
         "dotnet_tools" => &["c#"],
         "mix_compile" | "mix_test" | "mix_format_check" | "mix_deps" => &["elixir"],
@@ -1860,7 +1878,7 @@ mod tests {
         assert_eq!(server.tools.len(), 2);
 
         // tools/list on the MODERN path: the draft's result envelope rides.
-        let resp = server.respond_tools_list(json!(1));
+        let resp = server.respond_tools_list(json!(1), &json!({}));
         let tools = &resp["result"]["tools"];
         assert!(tools.is_array());
         assert_eq!(resp["result"]["resultType"], "complete");
@@ -2035,8 +2053,8 @@ mod tests {
         // The envelopes differ; the tool set must not. A legacy client that
         // silently saw fewer tools would be a worse failure than the leak.
         let server = make_server();
-        let modern = server.respond_tools_list(json!(1));
-        let legacy = server.respond_tools_list_legacy(json!(1));
+        let modern = server.respond_tools_list(json!(1), &json!({}));
+        let legacy = server.respond_tools_list_legacy(json!(1), &json!({}));
         assert_eq!(
             modern["result"]["tools"], legacy["result"]["tools"],
             "the advertised tool set must be identical on both paths"

@@ -703,3 +703,23 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports should follow [SECURITY
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+### Rust code exploration over MCP
+
+Start Forge in the repository you want to inspect. `frg_code_explore` shows
+snapshot status and the available operations. Clients can request the extended
+catalog with `tools/list` and `include_all: true` in params.
+
+* Run `frg_code_index` with `{"confirm":true}` to create or refresh a snapshot.
+  This writes symbol names, relative paths, line numbers and call sites to
+  `agent_memory.forge_code_v1` on the configured Ferrosa database. Check the
+  destination before indexing private code. No source bodies are stored.
+* Pass `{"symbol":"parse"}` to `frg_code_explore`, `frg_code_callers`,
+  `frg_code_callees` or `frg_code_impact`. For `frg_code_path`, also pass
+  `"target"` with the destination symbol.
+
+Snapshots are scoped to a workspace path, expire and need an explicit refresh
+after edits. Rust syntax supplies unqualified name candidates. Verify matches
+at the source, especially for trait methods and shared names. Ignored files,
+parse failures and scan limits can leave gaps. Check skipped file counts and
+truncation flags before concluding that there are no callers.
