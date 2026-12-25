@@ -36,7 +36,8 @@ fn only_explore_is_advertised_by_default() {
             .filter(|n| n.starts_with("frg_code_"))
             .collect();
         assert!(names.contains(&"frg_code_explore"));
-        assert_eq!(names.len(), if full { 6 } else { 1 });
+        assert_eq!(names.contains(&"frg_code_duplicates"), full);
+        assert_eq!(names.len(), if full { 7 } else { 1 });
     }
 }
 #[test]

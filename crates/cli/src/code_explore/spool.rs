@@ -23,6 +23,7 @@ pub(super) fn open(dir: &Path) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS defs(path TEXT,file TEXT,PRIMARY KEY(path,file)) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS defs_by_file ON defs(file);")?;
     quality::init(&db)?;
+    db.execute_batch("CREATE TABLE IF NOT EXISTS fingerprints(file TEXT,payload TEXT);CREATE INDEX IF NOT EXISTS clone_file ON fingerprints(file);CREATE TABLE IF NOT EXISTS measures(file TEXT PRIMARY KEY, lang TEXT, cyclo INTEGER, cognitive INTEGER, partial INTEGER)")?;
     Ok(db)
 }
 
@@ -41,8 +42,18 @@ fn parse(file: &str, text: &str) -> Option<Graph> {
 }
 
 fn update(db: &Connection, file: &str, text: &str, digest: &[u8]) -> Result<()> {
-    quality::analyze(db, file, text)?;
-    let parsed = parse(file, text);
+    let a = languages::analyze(file, text)?;
+    db.execute(
+        "INSERT OR REPLACE INTO measures VALUES (?,?,?,?,?)",
+        params![file, a.lang, a.cyclomatic, a.cognitive, a.partial],
+    )?;
+    duplicates::save(db, file, &a.sketches)?;
+    let parsed = if a.lang == "Rust" {
+        quality::analyze(db, file, text)?;
+        parse(file, text)
+    } else {
+        Some(a.graph)
+    };
     // The tree is gone. Its source map must not accumulate in the MCP worker.
     proc_macro2::extra::invalidate_current_thread_spans();
     db.execute("DELETE FROM parts WHERE file=?", [file])?;
@@ -64,30 +75,70 @@ fn update(db: &Connection, file: &str, text: &str, digest: &[u8]) -> Result<()> 
     Ok(())
 }
 
+fn source_files(root: &Path) -> impl Iterator<Item = Result<ignore::DirEntry>> {
+    ignore::WalkBuilder::new(root)
+        .add_custom_ignore_filename(".forgeignore")
+        .filter_entry(|e| e.file_name() != "target" && e.file_name() != "node_modules")
+        .build()
+        .map(|entry| {
+            let entry = entry?;
+            if let Some(error) = entry.error() {
+                anyhow::bail!(
+                    "Cannot apply ignore rules at {}: {error}",
+                    entry.path().display()
+                );
+            }
+            Ok(entry)
+        })
+        .filter(|entry| match entry {
+            Err(_) => true,
+            Ok(e) => e.file_type().is_some_and(|t| t.is_file()) && languages::supports(e.path()),
+        })
+}
+
+fn explicit_project(root: &Path) -> bool {
+    root.join(".forgeignore").is_file()
+        || super::cache().is_ok_and(|dir| dir.join(super::key(root)).join("v3.sqlite").is_file())
+}
+
+pub(super) fn detects(root: &Path) -> Result<bool> {
+    Ok(root.join("Cargo.toml").is_file()
+        || explicit_project(root)
+        || source_files(root).next().transpose()?.is_some())
+}
+
+pub(super) fn preview(root: &Path) -> Result<Value> {
+    let dir = tempfile::tempdir()?;
+    scan(&open(dir.path())?, root)
+}
+
 fn scan(db: &Connection, root: &Path) -> Result<Value> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS receipt(head TEXT)")?;
+    // Recompute only legacy per-file summaries which lost sites at the detail cap.
+    if db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? < 2 {
+        db.execute_batch(
+            r#"UPDATE files SET digest=NULL WHERE file IN
+            (SELECT file FROM parts WHERE instr(payload, '"truncated":true') > 0);
+            PRAGMA user_version=2;"#,
+        )?;
+    }
     let mut changed = 0;
     let mut skipped = 0;
-    let walk = ignore::WalkBuilder::new(root)
-        .filter_entry(|e| e.file_name() != "target" && e.file_name() != "node_modules")
-        .build();
-    for entry in walk {
+    for entry in source_files(root) {
         let entry = entry?;
         let path = entry.path();
-        if !entry.file_type().is_some_and(|t| t.is_file())
-            || path.extension().is_none_or(|e| e != "rs")
-        {
-            continue;
-        }
         let file = path
             .strip_prefix(root)?
             .to_str()
             .context("non-UTF8 file path")?;
         let mut text = String::new();
         const MAX: usize = 4 * 1024 * 1024;
-        std::fs::File::open(path)?
-            .take(MAX as u64 + 1)
-            .read_to_string(&mut text)?;
+        let input = std::fs::File::open(path)?;
+        if input.metadata()?.len() > MAX as u64 {
+            skipped += 1;
+            continue;
+        }
+        input.take(MAX as u64 + 1).read_to_string(&mut text)?;
         if text.len() > MAX {
             skipped += 1;
             continue;
@@ -96,7 +147,7 @@ fn scan(db: &Connection, root: &Path) -> Result<Value> {
         let digest = Sha256::digest(text.as_bytes());
         let same = db
             .query_row(
-                "SELECT 1 FROM files WHERE file=? AND digest=?",
+                "SELECT 1 FROM files JOIN measures USING(file) WHERE file=? AND digest=?",
                 params![file, digest.as_slice()],
                 |_| Ok(()),
             )
@@ -107,7 +158,14 @@ fn scan(db: &Connection, root: &Path) -> Result<Value> {
             changed += 1;
         }
     }
-    for table in ["parts", "defs", "scores", "smells"] {
+    for table in [
+        "parts",
+        "defs",
+        "scores",
+        "smells",
+        "measures",
+        "fingerprints",
+    ] {
         db.execute(&format!("DELETE FROM {table} WHERE file IN (SELECT file FROM files EXCEPT SELECT file FROM seen)"),[])?;
     }
     let deleted = db.execute("DELETE FROM files WHERE file NOT IN seen", [])?;
@@ -123,18 +181,22 @@ fn scan(db: &Connection, root: &Path) -> Result<Value> {
             || (skipped + invalid == 0
                 && (deleted > 0
                     || files > 0
+                    || explicit_project(root)
                     || db.query_row("SELECT EXISTS(SELECT 1 FROM receipt)", [], |r| r
                         .get::<_, bool>(0))?)),
-        "No Rust symbols found. Previous snapshot unchanged"
+        "No supported symbols found. Previous snapshot unchanged"
     );
     Ok(
-        json!({"files":files,"skipped_files":skipped+invalid,"symbols":symbols,"reparsed":changed,"deleted":deleted,
+        json!({"duplicates":duplicates::rank(db,changed+deleted>0)?,"insights":insights::summary(root,db)?,"files":files,"skipped_files":skipped+invalid,"symbols":symbols,"reparsed":changed,"deleted":deleted,
     "indexed_unix":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs()}),
     )
 }
 
 fn merge(db: &Connection, out: &mut Symbol, part: Symbol) -> Result<()> {
     out.truncated |= part.truncated;
+    for (key, count) in part.overflow {
+        *out.overflow.entry(key).or_default() += count;
+    }
     let mut exists = db.prepare_cached("SELECT 1 FROM defs WHERE path=? LIMIT 1")?;
     for (kind, sites) in [
         ("def", part.definitions),
@@ -155,7 +217,7 @@ fn merge(db: &Connection, out: &mut Symbol, part: Symbol) -> Result<()> {
                     }
                 }
             }
-            out.add(kind, site);
+            out.add_preview(kind, site);
         }
     }
     Ok(())
@@ -214,8 +276,13 @@ pub(super) fn publish(root: &Path, workspace: &str, store: &CodeIndex) -> Result
                 .get(workspace, current, "@metadata")?
                 .context("Snapshot expired")?,
         )?;
-        reused = saved["graph"].is_object();
-        meta["indexed_unix"] = saved["indexed_unix"].clone();
+        reused = saved["graph"].is_object()
+            && saved["skipped_files"] == meta["skipped_files"]
+            && saved["insights"] == meta["insights"]
+            && saved["duplicates"] == meta["duplicates"];
+        if reused {
+            meta["indexed_unix"] = saved["indexed_unix"].clone();
+        }
         meta["truncated_symbols"] = saved["truncated_symbols"].clone();
         meta["reused"] = json!(true);
         meta["written_symbols"] = json!(0);
@@ -238,6 +305,7 @@ pub(super) fn publish(root: &Path, workspace: &str, store: &CodeIndex) -> Result
     }
     meta["elapsed_ms"] = json!(start.elapsed().as_millis());
     tx.commit()?;
+    super::catalog::remember(&dir, root)?;
     Ok(meta)
 }
 
@@ -281,4 +349,90 @@ fn changes_and_removals() {
         Ok(())
     })
     .unwrap();
+}
+
+#[test]
+fn ignore_refresh_prunes_and_restores() -> Result<()> {
+    let src = tempfile::tempdir()?;
+    let dir = tempfile::tempdir()?;
+    let root = src.path();
+    let run = || scan(&open(dir.path())?, root);
+    let rules = root.join(".forgeignore");
+    std::fs::create_dir(root.join("generated"))?;
+    std::fs::write(root.join("keep.py"), "def keep(): return 42")?;
+    let file = root.join("generated/copy.py");
+    std::fs::write(&file, "def copy(): return keep()")?;
+    assert_eq!(run()?["files"], 2);
+    std::fs::write(&rules, "/generated/\n")?;
+    let meta = run()?;
+    assert_eq!(meta["deleted"], 1);
+    assert_eq!(meta["reparsed"], 0);
+    let db = open(dir.path())?;
+    for table in [
+        "files",
+        "parts",
+        "defs",
+        "scores",
+        "smells",
+        "measures",
+        "fingerprints",
+    ] {
+        assert!(
+            !db.prepare(&format!(
+                "SELECT 1 FROM {table} WHERE file LIKE 'generated/%'"
+            ))?
+            .exists([])?,
+            "{table}"
+        );
+    }
+    std::fs::write(&rules, "*.py\n")?;
+    assert!(detects(root)?);
+    assert_eq!(preview(root)?["files"], 0);
+    assert_eq!(run()?["symbols"], 0);
+    assert_eq!(run()?["files"], 0);
+    assert!(file.exists());
+    db.execute("INSERT INTO receipt VALUES ('empty')", [])?;
+    assert!(included_paths(root, Some("empty"))?.is_empty());
+    std::fs::write(&rules, "*.py\n!keep.py\n")?;
+    assert_eq!(included_paths(root, Some("different"))?.len(), 1);
+    assert_eq!(run()?["files"], 1);
+    std::fs::remove_file(rules)?;
+    assert_eq!(run()?["files"], 2);
+    Ok(())
+}
+
+/// Churn can reuse the compiler's path list only for the same published revision.
+pub(crate) fn included_paths(
+    root: &Path,
+    snapshot: Option<&str>,
+) -> Result<std::collections::BTreeSet<String>> {
+    if let Some(version) = snapshot {
+        let path = super::cache()?.join(super::key(root)).join("v3.sqlite");
+        if let Ok(db) =
+            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        {
+            let tx = db.unchecked_transaction()?;
+            if tx
+                .query_row("SELECT head FROM receipt", [], |r| r.get::<_, String>(0))
+                .as_deref()
+                .ok()
+                == Some(version)
+            {
+                let mut stmt = tx.prepare("SELECT file FROM files")?;
+                let paths = stmt
+                    .query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                return Ok(paths);
+            }
+        }
+    }
+    source_files(root)
+        .map(|entry| {
+            Ok(entry?
+                .path()
+                .strip_prefix(root)?
+                .to_string_lossy()
+                .into_owned())
+        })
+        .collect()
 }

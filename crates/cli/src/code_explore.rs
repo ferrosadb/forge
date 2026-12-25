@@ -12,20 +12,26 @@ use std::{
 };
 use syn::visit::Visit;
 
-const TOOLS:[(&str,&str);6]=[
- ("code_explore","Explore a Rust symbol in the configured Ferrosa snapshot. Omit symbol for status. Returns locations and available tier 2 tools. Load one by exact name via tool_search."),
- ("code_index","Explicitly index Rust definitions and call sites under the Forge working directory into configured Ferrosa. Writes metadata, never source bodies. Requires confirm=true."),
- ("code_callers","Find possible direct callers of a Rust symbol with call sites."),
- ("code_callees","Find calls made by a Rust function, with call sites."),
+const TOOLS:[(&str,&str);7]=[
+ ("code_explore","Explore a symbol in the configured Ferrosa snapshot. Omit symbol for status. Returns locations and available tier 2 tools. Load one by exact name via tool_search."),
+ ("code_duplicates","Find exact and similar functions in the current Forge snapshot. Review line ranges before refactoring."),
+ ("code_index","Explicitly index definitions and call sites under the Forge working directory into configured Ferrosa. Writes metadata, never source bodies. Requires confirm=true."),
+ ("code_callers","Find possible direct callers of a symbol with call sites."),
+ ("code_callees","Find calls made by a function, with call sites."),
  ("code_impact","Trace possible upstream callers by breadth, with call sites."),
  ("code_path","Find a candidate call path from symbol to target. Verify name matches at the reported sites.")
 ];
 
 pub fn register(server: &mut McpServer) {
     for (op, desc) in TOOLS {
-        let mut props = json!({"symbol":{"type":"string","description":"Rust identifier or qualified path, e.g. parser::parse"},"limit":{"type":"integer","minimum":1,"maximum":50}});
+        let mut props = json!({"symbol":{"type":"string","description":"identifier or qualified path, e.g. parser::parse"},"limit":{"type":"integer","minimum":1,"maximum":50}});
         let mut required = vec!["symbol"];
         match op {
+            "code_duplicates" => {
+                props =
+                    json!({"offset":{"type":"integer","minimum":0},"snapshot":{"type":"string"}});
+                required.clear();
+            }
             "code_index" => {
                 props = json!({"confirm":{"type":"boolean","const":true}});
                 required = vec!["confirm"]
@@ -87,10 +93,21 @@ struct Symbol {
     callers: Vec<Site>,
     callees: Vec<Site>,
     truncated: bool,
+    // Count discarded sites without retaining their payloads.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    overflow: BTreeMap<String, usize>,
 }
 type Graph = BTreeMap<String, Symbol>;
 impl Symbol {
+    // The local spool retains all sites for streaming, one source file at a time.
     fn add(&mut self, kind: &str, site: Site) {
+        match kind {
+            "def" => self.definitions.push(site),
+            "in" => self.callers.push(site),
+            _ => self.callees.push(site),
+        }
+    }
+    fn add_preview(&mut self, kind: &str, site: Site) {
         let list = match kind {
             "def" => &mut self.definitions,
             "in" => &mut self.callers,
@@ -99,6 +116,12 @@ impl Symbol {
         if list.len() < 256 {
             list.push(site)
         } else {
+            let key = match kind {
+                "def" => format!("def:{}", site.symbol),
+                "in" => "in".into(),
+                _ => "out".into(),
+            };
+            *self.overflow.entry(key).or_default() += 1;
             self.truncated = true
         }
     }
@@ -309,9 +332,15 @@ fn scope_node(mut node: Symbol, name: &str) -> Symbol {
     node
 }
 
+pub(crate) mod catalog;
+mod duplicates;
+mod insights;
+pub(crate) mod languages;
 mod overlay;
 mod quality;
 mod spool;
+pub(crate) mod stream;
+pub(crate) use spool::included_paths;
 pub(crate) mod stats;
 #[cfg(test)]
 use spool::index;
@@ -417,15 +446,19 @@ fn walk(
 }
 
 fn identifier(value: &Value) -> Result<&str> {
-    let s = value
-        .as_str()
-        .context("expected an exact Rust identifier")?;
+    let s = value.as_str().context("expected an exact identifier")?;
     let s = s.strip_prefix("crate::").unwrap_or(s);
     ensure!(
         s.len() <= 256
             && s.split("::")
-                .all(|part| syn::parse_str::<syn::Ident>(part).is_ok()),
-        "Expected a Rust path"
+                .all(|part| syn::parse_str::<syn::Ident>(part).is_ok()
+                    || (!part.is_empty()
+                        && part
+                            .starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '$'))
+                        && part
+                            .chars()
+                            .all(|c| c.is_alphanumeric() || matches!(c, '_' | '$' | '?' | '!')))),
+        "Expected a symbol path"
     );
     Ok(s)
 }
@@ -441,6 +474,33 @@ fn edit_sites(node: &Symbol, limit: usize, version: &str, skipped: bool) -> Resu
         "Result exceeds 64KiB. Reduce limit"
     );
     Ok(result)
+}
+
+fn publish_index(root: &Path) -> Result<Value> {
+    let db = CodeIndex::open()?;
+    let mut summary = spool::publish(root, &key(root), &db)?;
+    strip_dashboard(&mut summary);
+    Ok(summary)
+}
+
+/// The canonical checkout key and published head are the project registration.
+pub(crate) fn ingest(root: &Path, dry_run: bool, scoped: bool) -> Result<Option<Value>> {
+    let root = root.canonicalize().context("invalid project path")?;
+    ensure!(root.is_dir(), "Expected a project directory");
+    if !spool::detects(&root)? {
+        return Ok(None);
+    }
+    ensure!(!scoped, "Code snapshots use configured Ferrosa, without MCP, tenant or session overrides. Use entities mode for scoped memory ingestion.");
+    let mut report = if dry_run {
+        spool::preview(&root)?
+    } else {
+        publish_index(&root)?
+    };
+    strip_dashboard(&mut report);
+    report["indexer"] = json!("forge_code_v1");
+    report["workspace"] = json!(key(&root));
+    report["dry_run"] = json!(dry_run);
+    Ok(Some(report))
 }
 
 fn execute(op: &str, args: Value) -> Result<Value> {
@@ -464,14 +524,11 @@ fn execute(op: &str, args: Value) -> Result<Value> {
         ensure!(serde_json::to_vec(&report)?.len() < 65536, "Reduce limit");
         return Ok(report);
     }
-    let workspace = key(&root);
     if op == "code_index" {
         ensure!(args["confirm"] == true, "Indexing requires confirm=true");
-        let db = CodeIndex::open()?;
-        let mut summary = spool::publish(&root, &workspace, &db)?;
-        strip_dashboard(&mut summary);
-        return Ok(summary);
+        return publish_index(&root);
     }
+    let workspace = key(&root);
     let tools = TOOLS[1..]
         .iter()
         .map(|(n, _)| forge_mcp_server::wire_name(n))
@@ -484,6 +541,19 @@ fn execute(op: &str, args: Value) -> Result<Value> {
         &db.get(&workspace, &version, "@metadata")?
             .context("Snapshot expired")?,
     )?;
+    if op == "code_duplicates" {
+        ensure!(
+            meta["duplicates"].is_object(),
+            "Refresh this checkout with frg ingest"
+        );
+        if let Some(expected) = args["snapshot"].as_str() {
+            ensure!(expected == version, "Index changed. Restart paging.");
+        }
+        if let Some(offset) = args["offset"].as_u64() {
+            stream::replace_page(&root, &version, &mut meta["duplicates"], offset.try_into()?)?;
+        }
+        return Ok(json!({"snapshot":version,"duplicates":meta["duplicates"]}));
+    }
     strip_dashboard(&mut meta);
     let mut response = json!({"snapshot":version,"index":meta,"resolution":"name candidates only, verify at source before editing"});
     if op == "code_explore" {
@@ -537,6 +607,8 @@ fn execute(op: &str, args: Value) -> Result<Value> {
 fn strip_dashboard(meta: &mut Value) {
     if let Some(map) = meta.as_object_mut() {
         map.remove("graph");
+        map.remove("insights");
+        map.remove("duplicates");
         map.remove("quality");
     }
 }

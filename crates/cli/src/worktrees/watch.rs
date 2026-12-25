@@ -33,10 +33,13 @@ fn relevant(event: &notify::Event) -> bool {
                 }) {
                     return false;
                 }
-                path.extension().is_some_and(|e| e == "rs")
-                    || path
-                        .file_name()
-                        .is_some_and(|e| e == ".gitignore" || e == ".ignore")
+                crate::code_explore::languages::supports(path)
+                    || path.file_name().is_some_and(|e| {
+                        e == ".gitignore"
+                            || e == ".ignore"
+                            || e == ".forgeignore"
+                            || e == "lcov.info"
+                    })
                     || path.extension().is_none()
             }))
 }

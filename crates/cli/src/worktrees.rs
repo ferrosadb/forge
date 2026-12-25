@@ -10,6 +10,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 mod branches;
+pub(crate) mod repository;
 mod watch;
 
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
@@ -77,8 +78,9 @@ fn list(root: &Path) -> Result<Vec<Tree>> {
 }
 fn base(root: &Path) -> Option<String> {
     [
-        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
         "refs/heads/main",
+        "refs/remotes/origin/HEAD",
         "refs/heads/master",
     ]
     .into_iter()

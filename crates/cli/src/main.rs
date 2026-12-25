@@ -94,16 +94,45 @@ struct Cli {
     mcp_http_addr: String,
 }
 
+#[derive(clap::Args)]
+struct CodeStatsArgs {
+    /// List indexed checkout summaries. Supply --dir once to discover older child checkouts.
+    #[arg(long, conflicts_with_all=["index","stream","live","repository","clone_offset","symbol","source"])]
+    catalog: bool,
+    #[arg(long, requires = "catalog")]
+    after: Option<String>,
+    /// Publish this directory as a code index only, without memory ingestion fallback.
+    #[arg(long, requires="dir", conflicts_with_all=["stream","live","repository","clone_offset","symbol","source"])]
+    index: bool,
+    /// Preview a file in the specified published snapshot, starting at a 1-based line.
+    #[arg(long, requires_all=["dir","snapshot"], conflicts_with_all=["stream","live","repository","clone_offset","symbol"])]
+    source: Option<String>,
+    #[arg(long, requires = "source")]
+    snapshot: Option<String>,
+    #[arg(long, requires = "source")]
+    line: Option<usize>,
+    /// Stream the full local index as NDJSON, one match, file or site per line.
+    #[arg(long,value_enum,conflicts_with_all=["live","repository","clone_offset"])]
+    stream: Option<code_explore::stream::Kind>,
+    /// Start the duplicate results page at this zero-based offset.
+    #[arg(long)]
+    clone_offset: Option<usize>,
+    /// Include local Git divergence, linked checkouts and churn.
+    #[arg(long)]
+    repository: bool,
+    #[arg(long)]
+    dir: Option<PathBuf>,
+    #[arg(long)]
+    live: bool,
+    #[arg(long)]
+    symbol: Option<String>,
+}
+
 #[derive(Subcommand)]
 enum Commands {
     /// Read code graph counters and optional symbol neighbors from Ferrosa
-    CodeStats {
-        #[arg(long)]
-        live: bool,
-        #[arg(long)]
-        symbol: Option<String>,
-    },
-    /// Inspect linked worktrees, or continuously index their Rust changes
+    CodeStats(Box<CodeStatsArgs>),
+    /// Inspect linked worktrees, or continuously index their code changes
     Worktrees {
         /// Any directory inside the desired Git checkout
         dir: Option<PathBuf>,
@@ -453,7 +482,7 @@ enum Commands {
         mcp_bin: Option<PathBuf>,
     },
 
-    /// Ingest codebase structure into a knowledge graph
+    /// Index supported source code in configured Ferrosa or ingest other content into memory
     Ingest {
         /// Path to the codebase root
         #[arg(default_value = ".")]
@@ -471,7 +500,10 @@ enum Commands {
         /// Tenant UUID (reads from config if omitted)
         #[arg(long)]
         tenant: Option<String>,
-        /// Print the extracted IngestReport without writing to ferrosa-memory.
+        /// Use memory entities and edges even for code (supports MCP, session and tenant).
+        #[arg(long)]
+        entities: bool,
+        /// Preview the selected route without publishing.
         #[arg(long)]
         dry_run: bool,
     },
@@ -3347,9 +3379,8 @@ fn build_mcp_server() -> anyhow::Result<forge_mcp_server::McpServer> {
         }
     );
 
-    // ingest — extract codebase structure and docs into entities + edges, load into ferrosa-memory
     register_tool!(server, "ingest",
-        "Extract codebase structure (crates, modules, dependencies) and documentation (markdown files, sections) and **ingest it into ferrosa-memory** via the `ingest_entities` MCP tool. Returns a LoadReport carrying insert/update counts per entity and edge kind — NOT extraction counts. Requires either an explicit `mcp_bin` argument (stdio subprocess) or `[server] transport = \"http\"` in `~/.config/ferrosa-memory.toml` (HTTP endpoint). Fails loud if neither is available — this tool never silently returns extraction counts as if they were loaded. Use `dry_run: true` for extraction-only. Supports Rust, Elixir, and Markdown.",
+        "Publish source projects to the configured Ferrosa code index for frg_code_explore. Other content uses memory entities. Set entities=true for scoped memory ingestion, or dry_run=true to preview.",
         serde_json::json!({
             "type": "object",
             "properties": {
@@ -3357,12 +3388,20 @@ fn build_mcp_server() -> anyhow::Result<forge_mcp_server::McpServer> {
                 "mcp_bin": {"type": "string",  "description": "Optional. Path to the ferrosa-memory MCP binary. When omitted, forge uses the HTTP endpoint from ~/.config/ferrosa-memory.toml."},
                 "session": {"type": "string",  "description": "Session UUID (read from config if omitted)"},
                 "tenant":  {"type": "string",  "description": "Tenant UUID (read from config if omitted)"},
-                "dry_run": {"type": "boolean", "description": "If true, return the extracted IngestReport without writing to ferrosa-memory. Default: false."}
+                "entities": {"type":"boolean","description":"Force memory entity ingestion, including code."},
+                "dry_run": {"type":"boolean","description":"Preview without publishing."}
             }
         }),
         |args| {
             let dir_str = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
             let dir = std::path::PathBuf::from(dir_str);
+            if !args.get("entities").map_or(Ok(false), |v| v.as_bool().ok_or("expected boolean entities"))? {
+                let scoped = ["mcp_bin", "session", "tenant"].iter().any(|k| !args[*k].is_null());
+                let dry_run = args.get("dry_run").map_or(Ok(false), |v| v.as_bool().ok_or("expected boolean dry_run"))?;
+                if let Some(report) = code_explore::ingest(&dir, dry_run, scoped).map_err(|e| e.to_string())? {
+                    return Ok(report.to_string());
+                }
+            }
             let report = forge_ingest::extractor::extract(&dir).map_err(|e| e.to_string())?;
             persist_or_report(report, &args, "ingest")
         }
@@ -5014,7 +5053,43 @@ fn main() -> anyhow::Result<()> {
     })?;
 
     match command {
-        Commands::CodeStats { live, symbol } => code_explore::stats::run(live, symbol)?,
+        Commands::CodeStats(args) => {
+            let CodeStatsArgs {
+                catalog,
+                after,
+                index,
+                source,
+                snapshot,
+                line,
+                stream,
+                clone_offset,
+                live,
+                symbol,
+                repository,
+                dir,
+            } = *args;
+            if catalog {
+                let page = code_explore::catalog::page(dir.as_deref(), after.as_deref())?;
+                println!("{page}");
+            } else if index {
+                let root = dir.ok_or_else(|| anyhow::anyhow!("Missing checkout"))?;
+                let report = code_explore::ingest(&root, false, false)?
+                    .ok_or_else(|| anyhow::anyhow!("No supported code found in this directory"))?;
+                println!("{report}");
+            } else if let Some(file) = source {
+                let root = dir
+                    .ok_or_else(|| anyhow::anyhow!("Missing checkout"))?
+                    .canonicalize()?;
+                let version = snapshot.ok_or_else(|| anyhow::anyhow!("Missing snapshot"))?;
+                let page =
+                    code_explore::stream::source_page(&root, &version, &file, line.unwrap_or(1))?;
+                println!("{page}");
+            } else if let Some(kind) = stream {
+                code_explore::stream::run(kind, dir, symbol)?;
+            } else {
+                code_explore::stats::run(live, symbol, repository, dir, clone_offset)?
+            }
+        }
         Commands::Worktrees {
             dir,
             graph,
@@ -5908,7 +5983,15 @@ fn main() -> anyhow::Result<()> {
             session,
             tenant,
             dry_run,
+            entities,
         } => {
+            let scoped = mcp_bin.is_some() || session.is_some() || tenant.is_some();
+            if !entities {
+                if let Some(report) = code_explore::ingest(&dir, dry_run, scoped)? {
+                    println!("{}", forge_shared::emit_json(&report, cli.pretty)?);
+                    return Ok(());
+                }
+            }
             let report = forge_ingest::extractor::extract(&dir)?;
             if dry_run {
                 println!("{}", forge_shared::emit_json(&report, cli.pretty)?);
