@@ -273,7 +273,7 @@ These commands ingest structured knowledge into ferrosa-memory via the `agent_me
 
 | Command | Description |
 |---------|-------------|
-| `frg ingest [dir]` | Ingest codebase structure: modules, functions, types, and their relationships as typed entities and edges |
+| `frg ingest [dir]` | Index source workspaces in Ferrosa, or ingest documents and other supported languages into memory |
 | `frg ingest-descriptions [dir]` | LLM-backed one-line descriptions for public entities; supports a configured provider and validates ≤60 words while rejecting prompt-leak strings |
 | `frg ingest-url <url>` | Fetch a web page and ingest its structure and concepts as entities |
 | `frg fetch-url <url>` | Fetch a web page through Forge's trusted HTTP path and return compact read-only text, sections, and links without persistence |
@@ -704,11 +704,20 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports should follow [SECURITY
 
 Apache-2.0. See [LICENSE](LICENSE).
 
-### Rust code exploration over MCP
+### Code exploration over MCP
 
 Start Forge in the repository you want to inspect. `frg_code_explore` shows
 snapshot status and the available operations. Clients can request the extended
 catalog with `tools/list` and `include_all: true` in params.
+
+Run `frg ingest /path/to/checkout --dry-run` to preview detection without
+publishing. A Cargo manifest or supported source file selects the code index.
+Remove `--dry-run` to publish to the configured Forge CQL destination.
+The canonical checkout path identifies the project. Run Forge from the same
+checkout to query it. The MCP equivalent is `frg_ingest` with a `path`.
+Use `--entities` (MCP `entities: true`) for the memory entity loader, including
+mixed documentation and scoped MCP, session or tenant requests. Index failures
+are reported without falling back to a different destination.
 
 * Run `frg_code_index` with `{"confirm":true}` to create or refresh a snapshot.
   This writes symbol names, relative paths, line numbers and call sites to
@@ -719,7 +728,7 @@ catalog with `tools/list` and `include_all: true` in params.
   `"target"` with the destination symbol.
 
 Snapshots are scoped to a workspace path, expire and need an explicit refresh
-after edits. Rust syntax supplies unqualified name candidates. Verify matches
+after edits. Syntax supplies unqualified name candidates. Verify matches
 at the source, especially for trait methods and shared names. Ignored files,
 parse failures and scan limits can leave gaps. Check skipped file counts and
 truncation flags before concluding that there are no callers.
@@ -728,7 +737,7 @@ Use qualified paths like `parser::parse` or `Reader::load` to narrow the
 results. Definitions and call sites report `qualified` when known. Reindex
 older snapshots to populate this information. Path and impact queries stop
 at unresolved or ambiguous intermediate names and mark the result partial.
-The scanner uses Rust syntax and conventional module filenames. It cannot
+The scanner uses syn for Rust and Tree-sitter for other languages. It cannot
 resolve arbitrary imports, macro expansion or dynamic dispatch.
 
 For a small edit, request `frg_code_explore` with
@@ -737,7 +746,7 @@ file and line candidates against the working tree. Partial or ambiguous
 results need further inspection. The scanner recognizes expression arguments
 in assert, assert_eq and assert_ne, without executing macros.
 
-An explicit reindex hashes the workspace and reparses only changed Rust files.
+An explicit reindex hashes the workspace and reparses only changed source files.
 A private, rebuildable SQLite cache under the OS cache directory
 (`forge/code/<workspace>`) holds per-file index metadata, never source text.
 Forge streams merged symbols to Ferrosa and publishes a new snapshot only
@@ -747,7 +756,80 @@ edits. Forge compares the whole resolved symbol against that snapshot and
 publishes only differences and explicit removals. Each checkout has its own
 head. A new baseline may be written when the old one ages out.
 
-### Live Rust code and worktree statistics
+### Live code and worktree statistics
+
+Use `frg code-stats --repository --dir /path/to/checkout` for the indexed
+snapshot plus current Git information. Git comparisons use local refs without
+fetching. Churn counts non-merge commits touching each source path in the last
+7 days, 30 days and all available history. Renames count as separate paths.
+The inventory returns up to 200 worktrees with the current one first.
+
+The index recognizes Rust, C, C++, C#, Python, Java, Go, Swift, JavaScript,
+TypeScript, JSX, TSX, Elixir, Scala including Chisel, Verilog and SystemVerilog.
+Partial parse counts indicate files where the parser recovered from a syntax error.
+Churn ranks only source paths still included in the checkout.
+
+Put Git-style patterns in `.forgeignore` at the project root or in a
+subdirectory. For example, to skip generated files and keep one fixture:
+
+```gitignore
+/generated/
+fixtures/*.py
+!fixtures/reference.py
+```
+
+Run `frg ingest .` after editing the rules. A running worktree watcher
+also refreshes on changes to the file. Refresh removes excluded paths
+from the current code graph, metrics and duplicate candidates, even
+when no sources remain. Removing a rule restores matching files on the
+next refresh. Source files, Git tracking and historical snapshots are
+untouched. Each separately indexed checkout has its own current snapshot.
+
+Generate test coverage using the project's test suite before indexing.
+Forge reads the newest local `lcov.info` or `coverage/lcov.info`. A suite
+without its own report can use the reports in direct Git checkouts. The
+report date is the local file modification time. Check revision alignment
+before making decisions. Missing coverage stays unknown.
+
+Graph totals and reference rankings include occurrences beyond the 256-site
+detail limit. Truncated symbol records still require local inspection.
+
+File complexity estimates count functions and decisions for cyclomatic
+complexity and weight control flow by nesting for cognitive complexity.
+Risk ranks files scoring at least 15 and below 90% line coverage by score
+times uncovered fraction. The existing Rust function diagnostics are separate.
+
+### Complete local streams
+
+Refresh with `frg ingest .` on the host first. `frg code-stats --stream`
+writes newline-delimited JSON from the matching local index. The dashboard
+is a preview. The stream continues to the last row. If the underlying
+revision changes, discard partial output and restart the request.
+
+```sh
+frg code-stats --stream duplicates
+frg code-stats --stream sites --symbol parse
+frg code-stats --stream files
+frg code-stats --stream functions
+frg code-stats --stream smells
+frg code-stats --stream churn
+frg code-stats --stream worktrees
+```
+
+Omit `--symbol` to stream every definition, caller and callee. Sites are
+per-file candidates before workspace name resolution. Functions and smells
+are Rust diagnostics. Files include all indexed languages and local LCOV
+when available. Churn and worktrees use local Git state.
+
+`frg_code_duplicates` returns the first page with a total. For subsequent
+pages pass the returned snapshot and increment offset by the number of
+candidates received. The CLI accepts `--clone-offset` for the same pages.
+Every eligible occurrence participates, including all pairs within exact
+groups. Candidates require five lines, 40 tokens and 12 distinct shingles.
+Exact pairs share a source digest. Near pairs require at least 75% token
+length agreement and 75% estimated similarity of identifier-normalized
+five-token shingles. Blocks bound working memory without excluding matches
+between blocks. Similarity is a heuristic. Review both locations before editing.
 
 Run `frg worktrees` for a local Git inventory or add `--live` for updates.
 Shared paths indicate possible editing conflicts. Verify branch contents
@@ -773,7 +855,7 @@ Pass a directory inside a checkout to `frg worktrees <dir>` to discover
 its Git root and registered linked worktrees. Use `--graph` to show local
 branches and up to 80 recent commits. Add `--focus branch` to check whether
 a different local branch strictly contains that branch's tip. Merged status
-uses the locally cached origin default, falling back to main or master.
+uses the last fetched origin/main, then local main, origin/HEAD or master.
 Refresh remote tracking refs separately if needed. With no recognized base
 the graph is read-only.
 

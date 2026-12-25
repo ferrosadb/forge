@@ -169,7 +169,7 @@ fn ingest_tool_returns_entities_and_edges() {
             // `dry_run: true` → extraction only, no ferrosa-memory call.
             // Without this the tool errors out (no MCP transport in test env),
             // which is the correct no-silent-extract-only behavior added in 0.8.2.
-            "params":{"name":"ingest","arguments":{"path": workspace_root, "dry_run": true}}
+            "params":{"name":"ingest","arguments":{"path": workspace_root, "dry_run": true, "entities": true}}
         }),
     ]);
 
@@ -202,4 +202,21 @@ fn ingest_tool_returns_entities_and_edges() {
         report["summary"]["total_entities"].as_u64().unwrap() > 0,
         "summary should have entity count"
     );
+}
+
+#[test]
+fn ingest_uses_requested_rust_root_for_index_preview() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("lib.rs"), "fn demo() {}").unwrap();
+    let replies = mcp_request(&[
+        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
+        serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+            "name":"frg_ingest","arguments":{"path":root.path(),"dry_run":true}
+        }}),
+    ]);
+    let reply = replies.iter().find(|r| r["id"] == 2).unwrap();
+    let report: Value =
+        serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(report["files"], 1);
+    assert_eq!(report["indexer"], "forge_code_v1");
 }
