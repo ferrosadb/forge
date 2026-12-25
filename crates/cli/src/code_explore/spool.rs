@@ -253,19 +253,33 @@ pub(super) fn rows(
     Ok(counts.into_inner().truncated)
 }
 
-pub(super) fn publish(root: &Path, workspace: &str, store: &CodeIndex) -> Result<Value> {
+fn scan_for_publish(db: &Connection, root: &Path, force: bool) -> Result<Value> {
+    // Invalidate within the publication transaction so a failed rebuild rolls back.
+    if force {
+        db.execute("UPDATE files SET digest=NULL", [])?;
+    }
+    scan(db, root)
+}
+
+pub(super) fn publish(
+    root: &Path,
+    workspace: &str,
+    store: &CodeIndex,
+    force: bool,
+) -> Result<Value> {
     let dir = super::cache()?.join(workspace);
     let mut db = open(&dir)?;
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
     let start = std::time::Instant::now();
-    let mut meta = scan(&tx, root)?;
+    let mut meta = scan_for_publish(&tx, root, force)?;
     meta["scan_ms"] = json!(start.elapsed().as_millis());
     let receipt: Option<String> = tx
         .query_row("SELECT head FROM receipt", [], |row| row.get(0))
         .optional()?;
     let mut reused = false;
-    if meta["reparsed"] == 0
+    if !force
+        && meta["reparsed"] == 0
         && meta["deleted"] == 0
         && receipt.is_some()
         && receipt == store.get(workspace, "head", "@current")?
@@ -435,4 +449,27 @@ pub(crate) fn included_paths(
                 .into_owned())
         })
         .collect()
+}
+
+#[test]
+fn reindex_rebuilds_unchanged_analysis() -> Result<()> {
+    let src = tempfile::tempdir()?;
+    let dir = tempfile::tempdir()?;
+    std::fs::write(
+        src.path().join("lib.rs"),
+        "fn choose(x: bool) -> i32 { if x { 1 } else { 2 } }",
+    )?;
+    let run = |force| scan_for_publish(&open(dir.path())?, src.path(), force);
+    let first = run(false)?;
+    open(dir.path())?.execute("DELETE FROM scores", [])?;
+    assert_eq!(run(false)?["reparsed"], 0);
+    let fresh = run(true)?;
+    assert_eq!(fresh["reparsed"], 1);
+    assert_eq!(fresh["insights"], first["insights"]);
+    assert_eq!(
+        open(dir.path())?.query_row("SELECT count(*) FROM scores", [], |r| r.get::<_, i64>(0))?,
+        1
+    );
+    assert_eq!(run(false)?["reparsed"], 0);
+    Ok(())
 }
