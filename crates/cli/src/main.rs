@@ -5073,7 +5073,7 @@ fn main() -> anyhow::Result<()> {
                 println!("{page}");
             } else if index {
                 let root = dir.ok_or_else(|| anyhow::anyhow!("Missing checkout"))?;
-                let report = code_explore::ingest(&root, false, false)?
+                let report = code_explore::reindex(&root)?
                     .ok_or_else(|| anyhow::anyhow!("No supported code found in this directory"))?;
                 println!("{report}");
             } else if let Some(file) = source {

@@ -476,15 +476,28 @@ fn edit_sites(node: &Symbol, limit: usize, version: &str, skipped: bool) -> Resu
     Ok(result)
 }
 
-fn publish_index(root: &Path) -> Result<Value> {
+fn publish_index(root: &Path, force: bool) -> Result<Value> {
     let db = CodeIndex::open()?;
-    let mut summary = spool::publish(root, &key(root), &db)?;
+    let mut summary = spool::publish(root, &key(root), &db, force)?;
     strip_dashboard(&mut summary);
     Ok(summary)
 }
 
 /// The canonical checkout key and published head are the project registration.
 pub(crate) fn ingest(root: &Path, dry_run: bool, scoped: bool) -> Result<Option<Value>> {
+    ingest_with_mode(root, dry_run, scoped, false)
+}
+
+pub(crate) fn reindex(root: &Path) -> Result<Option<Value>> {
+    ingest_with_mode(root, false, false, true)
+}
+
+fn ingest_with_mode(
+    root: &Path,
+    dry_run: bool,
+    scoped: bool,
+    force: bool,
+) -> Result<Option<Value>> {
     let root = root.canonicalize().context("invalid project path")?;
     ensure!(root.is_dir(), "Expected a project directory");
     if !spool::detects(&root)? {
@@ -494,7 +507,7 @@ pub(crate) fn ingest(root: &Path, dry_run: bool, scoped: bool) -> Result<Option<
     let mut report = if dry_run {
         spool::preview(&root)?
     } else {
-        publish_index(&root)?
+        publish_index(&root, force)?
     };
     strip_dashboard(&mut report);
     report["indexer"] = json!("forge_code_v1");
@@ -526,7 +539,7 @@ fn execute(op: &str, args: Value) -> Result<Value> {
     }
     if op == "code_index" {
         ensure!(args["confirm"] == true, "Indexing requires confirm=true");
-        return publish_index(&root);
+        return publish_index(&root, false);
     }
     let workspace = key(&root);
     let tools = TOOLS[1..]
@@ -631,7 +644,7 @@ pub(crate) fn cache() -> Result<std::path::PathBuf> {
         .join("forge/code"))
 }
 pub(crate) fn refresh(root: &Path, db: &CodeIndex) -> Result<Value> {
-    spool::publish(root, &key(root), db)
+    spool::publish(root, &key(root), db, false)
 }
 
 #[cfg(test)]
