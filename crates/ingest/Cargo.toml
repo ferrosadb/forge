@@ -19,7 +19,7 @@ forge-secret-patterns = { path = "../secret-patterns" }
 forge-fmem-client = { path = "../fmem-client" }
 which = "8"
 ureq = { version = "3", features = ["json"] }
-walkdir = "2"
+walkdir = "3"
 serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
 sha2 = "0.11"
 hex = "0.4"
