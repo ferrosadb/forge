@@ -10,7 +10,7 @@ ignore = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tree-sitter = "0.25"
-tree-sitter-c-sharp = "0.23.5"
+tree-sitter-c-sharp = "0.25.1"
 tree-sitter-elixir = "0.3.5"
 tree-sitter-go = "0.25.0"
 tree-sitter-java = "0.23.5"
