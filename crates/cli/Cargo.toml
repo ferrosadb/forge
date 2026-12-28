@@ -64,7 +64,7 @@ csv = "1"
 tempfile = { workspace = true }
 sha2 = "0.11"
 toml_edit = "0.25"
-tree-sitter = "0.25.10"
+tree-sitter = "0.26.13"
 tree-sitter-rust = "0.24.2"
 tree-sitter-python = "0.25"
 tree-sitter-elixir = "0.3.5"
