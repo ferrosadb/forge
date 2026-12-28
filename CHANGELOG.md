@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [0.22.0] - 2026-12-28
+
+The stable forge pinned by the Ferrosa installer 0.8.7.
+
+### Added
+
+- Tiered Rust code exploration over MCP, with an incremental symbol index that
+  watches linked worktrees and publishes graph and quality snapshots (#89).
+- A catalog of indexed repositories, with streamed code insights (#90).
+- `frg grep`, tool-name resolution, and bounded board and checklist output
+  (#77).
+- One catalogue of secret shapes shared by the scanner and the redactor. It
+  adds GitHub app, Anthropic, OpenAI, GitLab, Cloudflare, npm and Hugging Face
+  tokens, and passwords in URLs and Authorization headers (#67).
+
+### Changed
+
+- An explicit reindex from the Code inspector recomputes static analysis (#91).
+
+### Fixed
+
+- The task board logs in with the configured CQL credential instead of a
+  hardcoded one (#67).
+- `frg` lists and shows every task, through the status index (#72).
+- `test-summary` reports each failure's own reason for pytest and cargo (#71).
+- Dependencies: rustls, rustls-webpki, webpki-roots and tokio advisories (#67).
+
 ## [0.21.0] - 2026-12-12
 
 The stable forge pinned by the Ferrosa installer 0.8.6.
