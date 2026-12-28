@@ -77,5 +77,5 @@ tree-sitter-cpp = "0.23"
 tree-sitter-c = "0.24"
 tree-sitter-swift = "0.7"
 tree-sitter-verilog = "1"
-tree-sitter-scala = "0.24"
+tree-sitter-scala = "0.26"
 
