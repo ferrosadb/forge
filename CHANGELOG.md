@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `frg format-fix --check` exits with 1 when a file is not formatted or a
   formatter could not run. It always ended with 0, so it could not fail a CI
   job.
+- A `filters.toml` that cannot be read, is not valid TOML, or has an invalid
+  pattern is an error that names the file. It was ignored without a word.
 
 ## [0.22.0] - 2026-12-28
 
