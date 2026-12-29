@@ -1,4 +1,4 @@
-//! Guards `examples/spoton-qa.toml` against rot: the shipped example must
+//! Guards `examples/bug-tracker.toml` against rot: the shipped example must
 //! actually parse as a valid [`forge_sheet_sync::config::SheetMapping`], and
 //! its shape must match the spec's "Config" block (see
 //! `specs/todo/feat-sheet-sync.md`). Users copy this file to
@@ -9,7 +9,7 @@
 use forge_sheet_sync::config::SheetMapping;
 use forge_sheet_sync::model::CanonicalField;
 
-const EXAMPLE_TOML: &str = include_str!("../examples/spoton-qa.toml");
+const EXAMPLE_TOML: &str = include_str!("../examples/bug-tracker.toml");
 
 #[test]
 fn example_mapping_parses() {
