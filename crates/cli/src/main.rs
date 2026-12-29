@@ -449,7 +449,8 @@ enum Commands {
         #[arg(default_value = ".")]
         dir: PathBuf,
 
-        /// Dry-run: report what would change without modifying files
+        /// Dry-run: report what would change without modifying files. Exits with 1
+        /// when a file is not formatted or a formatter could not run
         #[arg(long)]
         check: bool,
     },
@@ -5960,6 +5961,9 @@ fn main() -> anyhow::Result<()> {
         Commands::FormatFix { dir, check } => {
             let result = forge_format_fix::format_fix(&dir, check)?;
             println!("{}", forge_shared::emit_json(&result, cli.pretty)?);
+            if result.failed(check) {
+                std::process::exit(1);
+            }
         }
 
         Commands::MergeCheck {

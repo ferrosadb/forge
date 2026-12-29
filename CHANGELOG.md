@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+
+- `frg format-fix --check` exits with 1 when a file is not formatted or a
+  formatter could not run. It always ended with 0, so it could not fail a CI
+  job.
+
 ## [0.22.0] - 2026-12-28
 
 The stable forge pinned by the Ferrosa installer 0.8.7.
