@@ -8,8 +8,7 @@ test team keeps its bugs in a spreadsheet of its own.
 You need a task board that works. See
 [Track work with checklists and the task board](https://www.ferrosa.ai/productdocs/forge/task-board.html).
 
-The commands on this page need a Google account, so they are not part of the
-automatic test of the documentation.
+Our tests do not run the commands on this page. They need a Google account.
 
 ## Describe the sheet
 

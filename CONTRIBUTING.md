@@ -7,6 +7,8 @@ test, lint, search, and project-analysis output into compact structured JSON.
 We welcome contributions of all sizes — bug reports, documentation, new
 wrappers, parser improvements, MCP compatibility fixes, and better diagnostics.
 
+Our tests do not run the commands on this page.
+
 ## Code of Conduct
 
 This project follows the [Contributor Covenant 2.1](CODE_OF_CONDUCT.md).

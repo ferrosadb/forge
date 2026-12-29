@@ -15,6 +15,8 @@ agent can find them later.
 Memory. See
 [Index code and find callers](https://www.ferrosa.ai/productdocs/forge/code-index.html).
 
+Our tests do not run the commands on this page.
+
 ## Look before you store
 
 Add `--dry-run` to see what a command found. This needs neither Memory nor a

@@ -185,7 +185,7 @@ jobs:
       - name: Tests of the checker
         run: python3 scripts/docs/test_doc_blocks.py
       - name: Check the pages and README
-        run: python3 scripts/docs/doc_blocks.py check docs/tutorials --readme README.md
+        run: python3 scripts/docs/doc_blocks.py check docs/tutorials --readme README.md --docs docs --docs CONTRIBUTING.md
       - name: Render the pages, warnings are errors
         run: |
           gem install --user-install --no-document asciidoctor -v 2.0.20
