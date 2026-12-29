@@ -1,0 +1,165 @@
+= Index code and find callers
+:page-id: code-index
+:requires: everyday-tools, task-board
+
+Forge can keep an index of a project: which functions and types it has, and who calls them.
+With the index you can ask "what calls this function?" before you change it, and an agent can do the same.
+
+The index is stored in Ferrosa Database.
+It holds names, file paths, line numbers and calls.
+It does not hold your source code.
+
+== What you need
+
+* `frg`, `git` and the sample project from xref:../everyday-tools/everyday-tools.adoc[Run, search and check code with Forge]. A project of your own works too.
+* The database, keyspace and login from xref:../task-board/task-board.adoc[Track work with checklists and the task board].
+
+Forge can index Rust, C, C++, C#, Python, Java, Go, Swift, JavaScript, TypeScript, Elixir, Scala, Verilog and SystemVerilog.
+
+If this is a new terminal and it does not find `frg`, set the search path:
+
+[source,bash]
+----
+include::steps.sh[tag=path]
+----
+
+== Index a project
+
+Go to the project and see what would be indexed, without writing anything:
+
+[source,bash]
+----
+include::steps.sh[tag=preview]
+----
+
+.You should see
+[.output]
+----
+include::expected/preview.txt[]
+----
+
+Write the index to the database:
+
+[source,bash]
+----
+include::steps.sh[tag=index]
+----
+
+.You should see
+[.output]
+----
+include::expected/index.txt[]
+----
+
+WARNING: The names of functions and files go to the database in your Forge settings.
+If other people use that database, check that they may see them.
+
+== Find callers
+
+This prints the place where a function is defined and every place that calls it, one JSON record on each line:
+
+[source,bash]
+----
+include::steps.sh[tag=callers]
+----
+
+.You should see
+[.output]
+----
+include::expected/callers.txt[]
+----
+
+Forge finds calls by name.
+It does not run the code or resolve types, so two functions with the same name can be mixed up, and calls that are made at run time are missing.
+Check the listed lines before you change something.
+
+== See which files need care
+
+This lists each file with its complexity.
+`cyclomatic` counts the paths through the code, and `cognitive` estimates how hard it is to read:
+
+[source,bash]
+----
+include::steps.sh[tag=files]
+----
+
+.You should see
+[.output]
+----
+include::expected/files.txt[]
+----
+
+`coverage` is `null` because this project has no coverage report.
+Forge reads `lcov.info` or `coverage/lcov.info` when one of them exists.
+
+This lists how many commits changed each file in the last week, the last month and in total:
+
+[source,bash]
+----
+include::steps.sh[tag=churn]
+----
+
+.You should see
+[.output]
+----
+include::expected/churn.txt[]
+----
+
+Other values for `--stream` are `duplicates`, `functions`, `smells` and `worktrees`.
+`functions` and `smells` have results for Rust only.
+
+== Leave files out
+
+Forge skips what `.gitignore` excludes.
+To leave out more, list the files in `.forgeignore`, in the same format, and run the index again:
+
+[source,bash]
+----
+include::steps.sh[tag=ignore]
+----
+
+.You should see
+[.output]
+----
+include::expected/ignore.txt[]
+----
+
+== Keep the index current
+
+The index does not follow your edits by itself.
+Run `frg ingest .` again after a change; Forge reads only the files that changed.
+Entries that are not refreshed are removed from the database after 30 days.
+
+`frg worktrees --watch --confirm` keeps the index of a Git checkout current while it runs.
+Stop it with Ctrl+C.
+
+== Use the index from an agent
+
+Start the agent in the project folder.
+Forge offers it the tool `frg_code_explore`, which shows the state of the index and looks up a symbol.
+These tools are there as well, for clients that can load more tools on request:
+
+[cols="1,2"]
+|===
+| Tool | What it does
+
+| `frg_code_index`
+| Creates or refreshes the index
+
+| `frg_code_callers`, `frg_code_callees`
+| Show who calls a function, and what it calls
+
+| `frg_code_impact`
+| Follows the callers of the callers
+
+| `frg_code_path`
+| Looks for a chain of calls from one function to another
+
+| `frg_code_duplicates`
+| Finds functions that are the same or almost the same
+|===
+
+== What next
+
+* xref:../reference/reference.adoc[Commands, MCP tools, hooks and configuration]
+* xref:../operate/operate.adoc[Upgrade, remove and troubleshoot Forge]

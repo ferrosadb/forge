@@ -1,0 +1,8 @@
+{
+...
+  "files": 2,
+  "skipped_files": 0,
+  "symbols": 13,
+...
+  "dry_run": true
+}

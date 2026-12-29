@@ -1,0 +1,47 @@
+{
+  "external_jobs": [],
+  "pages": {
+    "code-index": {
+      "total": 7,
+      "linux": 7,
+      "macos": 7,
+      "not_run": 0,
+      "outputs": 6
+    },
+    "everyday-tools": {
+      "total": 19,
+      "linux": 19,
+      "macos": 19,
+      "not_run": 0,
+      "outputs": 13
+    },
+    "getting-started": {
+      "total": 14,
+      "linux": 14,
+      "macos": 14,
+      "not_run": 0,
+      "outputs": 7
+    },
+    "operate": {
+      "total": 11,
+      "linux": 10,
+      "macos": 10,
+      "not_run": 0,
+      "outputs": 1
+    },
+    "reference": {
+      "total": 4,
+      "linux": 4,
+      "macos": 4,
+      "not_run": 0,
+      "outputs": 2
+    },
+    "task-board": {
+      "total": 17,
+      "linux": 17,
+      "macos": 17,
+      "not_run": 0,
+      "outputs": 9
+    }
+  }
+}

@@ -1,0 +1,14 @@
+{
+...
+  "findings": [
+    {
+      "id": "FAILLOUD-PY-EXCEPT-DEFAULT",
+      "category": "swallowed_error",
+      "severity": "high",
+...
+      "file": "./pricing.py",
+      "line": 30,
+      "function": "load_rate",
+      "snippet": "except Exception:",
+...
+}

@@ -1,0 +1,21 @@
+{
+  "name": "release",
+...
+  "items": [
+    {
+      "id": "write-test",
+      "title": "write test",
+      "status": "pending"
+    },
+    {
+      "id": "fix-bug",
+      "title": "fix bug",
+      "status": "pending"
+    },
+    {
+      "id": "update-docs",
+      "title": "update docs",
+      "status": "pending"
+    }
+  ]
+}

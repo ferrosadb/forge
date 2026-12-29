@@ -1,0 +1,14 @@
+{
+  "pattern": "tea",
+  "path": ".",
+  "files_scanned": 1,
+  "total_matches": 1,
+  "matches": [
+    {
+      "file": "list.txt",
+      "line": 1,
+      "text": "Buy tea and a cup"
+    }
+  ],
+...
+}

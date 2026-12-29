@@ -1,0 +1,22 @@
+{
+  "file": "pricing.py",
+  "language": "python",
+...
+  "modules": [
+    {
+      "name": "Cart",
+      "line": 4
+    }
+  ],
+  "public_functions": [
+    {
+      "name": "add",
+      "args": "self, name, price, quantity=1",
+      "line": 10,
+...
+    {
+      "name": "apply_discount",
+      "args": "total, percent",
+      "line": 19,
+...
+}

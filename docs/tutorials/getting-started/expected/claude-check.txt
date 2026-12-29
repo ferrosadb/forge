@@ -1,0 +1,7 @@
+forge:
+  Scope: User config (available in all your projects)
+  Status: ✔ Connected
+  Type: stdio
+  Command: /home/you/.local/bin/frg
+  Args: --mcp
+...

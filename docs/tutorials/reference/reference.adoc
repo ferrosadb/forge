@@ -1,0 +1,196 @@
+= Commands, MCP tools, hooks and configuration
+:page-id: reference
+:requires: getting-started
+
+This page lists everything that is in `frg`.
+The tables of commands and tools are made from the program itself.
+The texts in them are the program's own short descriptions.
+
+If this is a new terminal and it does not find `frg`, set the search path:
+
+[source,bash]
+----
+include::steps.sh[tag=path]
+----
+
+== Commands
+
+`frg help COMMAND` shows all options of a command.
+These options work with every command:
+
+[cols="1,3",options="header"]
+|===
+| Option | What it does
+
+| `--pretty`
+| Prints JSON on several lines
+
+| `--rate-limit N`
+| Starts at most N units of work each second, for a large scan on a busy computer
+|===
+
+include::generated/commands.adoc[]
+
+Three groups need another program:
+
+* `frg task`, `frg code-stats` and `frg ingest` for source code need Ferrosa Database. See xref:../task-board/task-board.adoc[the task board page].
+* `frg ingest-url`, `frg ingest-paper`, `frg ingest-corpus`, `frg ingest-descriptions`, `frg fmem-skill-ingest` and `frg ingest --entities` store what they read in https://github.com/ferrosadb/ferrosa-memory[Ferrosa Memory]. See https://github.com/ferrosadb/forge/blob/main/docs/ingest-documents.md[Add documents to memory].
+* `frg sheet` needs access to a Google Sheet. See https://github.com/ferrosadb/forge/blob/main/docs/google-sheets.md[Fill the board from a Google Sheet].
+
+== MCP tools
+
+`frg --mcp` starts Forge as an MCP server over standard input and output.
+The agent starts it for you; you do not run it yourself.
+
+Some clients put the server name in front of the tool name.
+Claude Code, for example, shows `frg_grep` as `+mcp__forge__frg_grep+`.
+Use the full name in permission rules.
+
+include::generated/tools.adoc[]
+
+The last group is sent only to clients that ask for the whole list, with `include_all` in the `tools/list` request.
+
+`frg --mcp-http` starts the server over HTTP.
+It follows a draft of the MCP standard (2026-07-28) and rejects clients that use an earlier version.
+It has no login, so do not make its address reachable from other computers.
+
+== Hooks for Claude Code
+
+[cols="1,2",options="header"]
+|===
+| Command | What it does
+
+| `frg init --global`
+| Adds the two Forge hooks for all projects, in `~/.claude/settings.json`
+
+| `frg init`
+| Adds them for the current project only
+
+| `frg init --global --show`
+| Shows whether they are installed
+
+| `frg init --global --uninstall`
+| Removes them and nothing else
+|===
+
+The hooks run `frg hook` before and after Claude Code reads a file.
+For a file of more than about 32 KB, the hook suggests `frg digest` or `frg excerpt`.
+They do not block the read and do not change other commands.
+
+== Environment variables
+
+[cols="2,3",options="header"]
+|===
+| Variable | What it does
+
+| `FORGE_CQL_HOST`
+| Address of the database for the task board and the code index
+
+| `FORGE_CQL_USERNAME`, `FORGE_CQL_PASSWORD_FILE`
+| Login for that database. Set both
+
+| `FRG_RUN_STATUS`
+| `0` turns off the status line of `frg run`
+
+| `FORGE_MAX_OPS_PER_SEC`
+| The same as `--rate-limit`
+
+| `FORGE_WEB_SEARCH_URL`
+| Address of the SearXNG server for `frg web-search`. Forge has no default search service
+
+| `FORGE_GOOGLE_OAUTH_CLIENT`, `FORGE_GOOGLE_SERVICE_ACCOUNT`
+| Google credentials file for `frg sheet`
+
+| `FERROSA_MEMORY_MCP_BIN`
+| Path of the Ferrosa Memory server program for the commands that store in memory
+
+| `FERROSA_MEMORY_HTTP_USER`, `FERROSA_MEMORY_HTTP_PASS`
+| Login for a Ferrosa Memory server that runs over HTTP
+|===
+
+For example, this leaves out the status line:
+
+[source,bash]
+----
+include::steps.sh[tag=quiet]
+----
+
+.You should see
+[.output]
+----
+include::expected/quiet.txt[]
+----
+
+== Files
+
+[cols="2,3",options="header"]
+|===
+| File | What it holds
+
+| `~/.config/forge.toml`
+| Address and login of the database, for all projects
+
+| `.forge/config.toml` in a project
+| The same settings, for one project
+
+| `.forge/checklists/` in a project
+| Checklists
+
+| `.forgeignore` in a project
+| Files to leave out of the code index
+
+| `~/.config/ferrosa-memory.toml`
+| Address of a Ferrosa Memory server, for the commands that store in memory
+
+| `filters.toml` in the settings folder
+| Your own rules for `frg run`
+
+| `history.db` and `tee/` in the data folder
+| The commands you ran with `frg run`, and the outputs that `--tee` saved. Forge keeps the 20 newest outputs
+|===
+
+[cols="1,2,2",options="header"]
+|===
+| Folder | macOS | Linux
+
+| Settings
+| `~/Library/Application Support/forge`
+| `~/.config/forge`
+
+| Data
+| `~/Library/Application Support/forge`
+| `~/.local/share/forge`
+
+| Cache
+| `~/Library/Caches/forge`
+| `~/.cache/forge`
+|===
+
+=== Your own rules for `frg run`
+
+`frg run` picks a way to shorten output by looking for a known text in the command.
+Add rules for your own scripts in `filters.toml`.
+This one treats every command that contains `run-tests.sh` as a test run:
+
+[source,bash]
+----
+include::steps.sh[tag=filters-write]
+----
+
+Your rules come before the built-in ones.
+Check that Forge read the file:
+
+[source,bash]
+----
+include::steps.sh[tag=filters-check]
+----
+
+.You should see
+[.output]
+----
+include::expected/filters-check.txt[]
+----
+
+Forge stops with an error when it cannot use the file.
+Version 0.22.0 and older ignore such a file and show a built-in rule here.
+The names you can use are `test-summary`, `lint-dedup`, `diff-filter` and `log-distill`.

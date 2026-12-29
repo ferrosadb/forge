@@ -1,0 +1,5 @@
+Found 1 matches:
+  ./pricing.py     L25-31  def load_rate(path) [function]
+
+To extract a symbol's full body:
+  frg excerpt ./pricing.py:load_rate

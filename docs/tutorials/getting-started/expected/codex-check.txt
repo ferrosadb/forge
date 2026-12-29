@@ -1,0 +1,6 @@
+forge
+  enabled: true
+  transport: stdio
+  command: /home/you/.local/bin/frg
+  args: --mcp
+...

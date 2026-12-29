@@ -1,0 +1,5 @@
+19	def apply_discount(total, percent):
+20	    """Take a percentage off a total."""
+21	    # TODO: refuse a percent above 100
+22	    return total * (100 - percent) / 100
+...

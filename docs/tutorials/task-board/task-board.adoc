@@ -1,0 +1,309 @@
+= Track work with checklists and the task board
+:page-id: task-board
+:requires: getting-started
+
+Forge has two ways to keep track of work.
+
+* A *checklist* is a short list of steps for one piece of work. It is a file in your project and needs no database.
+* The *task board* holds tasks for all your projects, with a status, a priority, links and comments. It is stored in Ferrosa Database, so every terminal and every agent sees the same board.
+
+== What you need
+
+* `frg`, from xref:../getting-started/getting-started.adoc[Install Forge and connect an agent].
+* For the task board: Ferrosa Database, and Python 3 with the `venv` module for the one-time setup. On Ubuntu and Debian, `sudo apt-get install python3-venv` adds it.
+
+If this is a new terminal and it does not find `frg`, set the search path:
+
+[source,bash]
+----
+include::steps.sh[tag=path]
+----
+
+== Use a checklist
+
+Work in a project folder:
+
+[source,bash]
+----
+include::steps.sh[tag=folder]
+----
+
+Create a list with three steps.
+Forge makes a short id from each title:
+
+[source,bash]
+----
+include::steps.sh[tag=checklist-create]
+----
+
+.You should see
+[.output]
+----
+include::expected/checklist-create.txt[]
+----
+
+Mark the first step as done, and ask what is left:
+
+[source,bash]
+----
+include::steps.sh[tag=checklist-next]
+----
+
+.You should see
+[.output]
+----
+include::expected/checklist-next.txt[]
+----
+
+The list is stored in `.forge/checklists/release.json` in the project.
+Commit the file if other people should see the list, or add `.forge/` to `.gitignore` if they should not.
+
+A step can be `pending`, `in_progress`, `completed`, `blocked` or `waiting`.
+Several agents can share a list: `frg checklist claim` gives an agent the next free step for a limited time, so that two agents do not do the same work.
+`frg help checklist` shows the other commands.
+
+== Set up the task board
+
+=== Install Ferrosa Database
+
+Skip this step if Ferrosa Database already runs on this computer.
+The installer puts it in `~/.ferrosa` and starts it as a service for your user:
+
+[source,bash,timeout=600]
+----
+include::steps.sh[tag=database]
+----
+
+Wait until it answers.
+This tries for up to 60 seconds.
+If it ends without printing anything, the database did not start:
+
+[source,bash]
+----
+include::steps.sh[tag=database-ready]
+----
+
+.You should see
+[.output]
+----
+include::expected/database-ready.txt[]
+----
+
+The https://www.ferrosa.ai/productdocs/database/getting-started.html[database documentation] explains the installation in detail.
+
+=== Create the keyspace
+
+The board keeps its tables in a keyspace called `agent_memory`.
+Ferrosa Memory uses the same keyspace, so it is already there if you use Memory with this database.
+Forge creates its tables but not the keyspace.
+
+This installs `cqlsh`, the CQL command line, in its own folder and creates the keyspace if it is missing.
+`ferrosa_admin` is the user name and the first password of a new installation.
+If you have changed the password, leave out `-p ferrosa_admin` and `cqlsh` asks for it:
+
+[source,bash,timeout=600]
+----
+include::steps.sh[tag=keyspace]
+----
+
+A replication factor of 1 is right for a database on one computer.
+
+=== Give Forge its own login
+
+Without any settings, Forge signs in as `ferrosa_admin` with the first password.
+That works for a quick try.
+It is better to give Forge a user that can reach only the `agent_memory` keyspace.
+It also keeps working when you change the administrator password.
+
+Make a password file that only you can read:
+
+[source,bash]
+----
+include::steps.sh[tag=password]
+----
+
+Create the database user.
+The password goes to `cqlsh` through a pipe, so it does not show up in the list of running programs:
+
+[source,bash]
+----
+include::steps.sh[tag=role]
+----
+
+Tell Forge where the board is and how to sign in:
+
+[source,bash]
+----
+include::steps.sh[tag=config]
+----
+
+Check it. A new board is empty:
+
+[source,bash]
+----
+include::steps.sh[tag=empty]
+----
+
+.You should see
+[.output]
+----
+include::expected/empty.txt[]
+----
+
+Forge reads its board settings from these places and uses the first that sets the value:
+
+. the `--cql-host` option of a `frg task` command
+. the environment variable `FORGE_CQL_HOST`; for the login, `FORGE_CQL_USERNAME` together with `FORGE_CQL_PASSWORD_FILE`
+. `.forge/config.toml` in the project folder or a folder above it, with the same keys as above
+. `~/.config/forge.toml`
+. the built-in values: `127.0.0.1:9042` and the login of a new database
+
+Use a `.forge/config.toml` when one project has a board of its own.
+The password itself is never read from a settings file, only from the file that `cql_password_file` names.
+
+== Work with tasks
+
+Create a task.
+The priority is a number; higher is more important, and 50 is the default:
+
+[source,bash]
+----
+include::steps.sh[tag=create]
+----
+
+.You should see
+[.output]
+----
+include::expected/create.txt[]
+----
+
+Every new task starts in `triage`.
+You use the `task_id` in the commands that follow.
+To copy the blocks on this page as they are, keep the id in a variable:
+
+[source,bash]
+----
+include::steps.sh[tag=id]
+----
+
+Start the work and leave a note for the next reader:
+
+[source,bash]
+----
+include::steps.sh[tag=start]
+----
+
+.You should see
+[.output]
+----
+include::expected/start.txt[]
+----
+
+Split off a smaller task and link it.
+The first id is the parent, the second the child:
+
+[source,bash]
+----
+include::steps.sh[tag=link]
+----
+
+.You should see
+[.output]
+----
+include::expected/link.txt[]
+----
+
+Finish the child and write down the result:
+
+[source,bash]
+----
+include::steps.sh[tag=complete]
+----
+
+.You should see
+[.output]
+----
+include::expected/complete.txt[]
+----
+
+See all tasks by status. This prints only the titles in each column:
+
+[source,bash]
+----
+include::steps.sh[tag=board]
+----
+
+.You should see
+[.output]
+----
+include::expected/board.txt[]
+----
+
+`frg task board` without the Python part prints the full tasks.
+
+[cols="1,3"]
+|===
+| Status | Use it for
+
+| `triage`
+| New work that nobody has looked at yet
+
+| `ready`
+| Work that can start
+
+| `in_progress`
+| Work that someone is doing
+
+| `blocked`
+| Work that cannot go on. Add `--block-reason "TEXT"`
+
+| `complete`
+| Finished work. Add `--result "TEXT"`
+
+| `archived`
+| Work that you no longer want to see on the board
+|===
+
+`frg task list --status ready` shows one column, up to 50 tasks; `--limit` changes the number.
+Check the spelling of the status: a status that does not exist gives an empty list and no error.
+
+`frg task delete` removes a task.
+It refuses a task that has links or comments unless you add `--force`.
+
+== Use the board from an agent
+
+An agent that is connected to Forge has the same functions as MCP tools:
+
+[cols="1,2"]
+|===
+| Tool | What it does
+
+| `frg_board`, `frg_tasks`, `frg_task`
+| Show the board, a list of tasks, or one task
+
+| `frg_task_create`, `frg_task_update`, `frg_comment`
+| Create a task, change it, or add a comment
+
+| `frg_link`, `frg_unlink`
+| Connect tasks, or undo that
+
+| `frg_checklist`
+| All checklist commands
+|===
+
+Restart the agent after you change `~/.config/forge.toml`.
+Then ask it, for example, "Show the Forge task board" or "Create a Forge task for the bug we found".
+
+If the same database also serves https://github.com/ferrosadb/ferrosa-memory[Ferrosa Memory], a memory search finds the tasks on the board too.
+
+== Back up the board
+
+The board is part of the database.
+Back up the database as its documentation describes, and the board is included.
+Checklists are files in your projects.
+
+== What next
+
+* xref:../code-index/code-index.adoc[Index code and find callers], which uses the same database settings
+* xref:../operate/operate.adoc[Upgrade, remove and troubleshoot Forge]
+* https://github.com/ferrosadb/forge/blob/main/docs/google-sheets.md[Fill the board from a Google Sheet]

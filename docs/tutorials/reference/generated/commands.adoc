@@ -1,0 +1,359 @@
+=== Run commands and shorten output
+
+[cols="2,5",options="header"]
+|===
+| Command | What it does
+
+| `frg run`
+| Run a command and automatically filter its output (proxy mode)
+
+| `frg test-summary`
+| Summarize test runner output (cargo test, pytest, jest, go test)
+
+| `frg log-distill`
+| Distill build logs into actionable errors and warnings
+
+| `frg lint-dedup`
+| Deduplicate and group lint output by rule
+
+| `frg diff-filter`
+| Filter git diff output, skipping noise and collapsing large hunks
+
+| `frg log-monitor`
+| Monitor logs for stalls, errors, resource issues, and completion
+|===
+
+=== Search and read code
+
+[cols="2,5",options="header"]
+|===
+| Command | What it does
+
+| `frg grep`
+| Search file contents with bounded, structured output
+
+| `frg glob`
+| Find files matching a glob with structured stats (size, age, generated)
+
+| `frg outline`
+| Extract structured outline from a source file (functions, types, imports)
+
+| `frg digest`
+| Summarize code structure: signatures, types, imports (no bodies)
+
+| `frg excerpt`
+| Extract a single symbol (function/struct/enum) body from a file
+
+| `frg lookup`
+| Look up a symbol across source files (LSP hybrid bridge)
+
+| `frg project-detect`
+| Detect project type, languages, frameworks, and suggest skills
+
+| `frg project_summary`
+| Alias for `project-detect --summary`. Short name: `project-summary`
+
+| `frg dep-tree`
+| Build per-module dependency tree from project source
+|===
+
+=== Check code
+
+[cols="2,5",options="header"]
+|===
+| Command | What it does
+
+| `frg smell-detect`
+| Detect code smells: long functions, high CC, deep nesting, many params
+
+| `frg cognitive-complexity`
+| Rank Rust functions by cognitive complexity to find refactoring targets. Short name: `cognitive`
+
+| `frg coverage-gate`
+| Validate coverage + cyclomatic complexity coupling
+
+| `frg doc-coverage`
+| Check documentation coverage for public APIs
+
+| `frg todo-extract`
+| Extract TODO/FIXME/HACK/XXX comments with optional git blame
+
+| `frg secret-scan`
+| Scan for leaked API keys, credentials, and private keys
+
+| `frg deps-audit`
+| Audit dependency lockfiles for known-vulnerable versions
+
+| `frg threat-scan`
+| Scan source for STRIDE attack-pattern regexes
+
+| `frg fail-loud-scan`
+| AST scan for swallowed errors, fake success, and runtime mock data
+
+| `frg concurrency-scan`
+| Scan for concurrency and distributed systems patterns in source code
+
+| `frg materialization-scan`
+| Find likely unbounded materialization in disk/storage/query I/O paths
+
+| `frg format-fix`
+| Auto-detect project language and run code formatter
+
+| `frg mermaid-validate`
+| Validate Mermaid diagram syntax (reads diagram from stdin)
+|===
+
+=== Compare versions and branches
+
+[cols="2,5",options="header"]
+|===
+| Command | What it does
+
+| `frg schema-diff`
+| Diff two SQL/CQL/Cypher schemas for breaking migrations
+
+| `frg api-diff`
+| Diff public API surface between two source files or directories
+
+| `frg merge-check`
+| Analyze merge-ability of two git branches (no side effects)
+
+| `frg dsm`
+| Analyze codebase architecture using Design Structure Matrix methodology
+|===
+
+.Parts of `frg dsm`
+[cols="2,5",options="header"]
+|===
+| Command | What it does
+
+| `frg dsm extract`
+| Extract dependency edges from source code
+
+| `frg dsm build`
+| Build DSM matrix from edges (stdin: JSON edges or DOT)
+
+| `frg dsm analyze`
+| Full analysis: extract + partition + cluster + metrics + suggestions
+
+| `frg dsm suggest`
+| Generate refactoring suggestions from analysis results (stdin: JSON report)
+
+| `frg dsm dead-code`
+| Find dead code (unreachable declarations)
+
+| `frg dsm enforce`
+| Generate architecture enforcement tests
+|===
+
+=== Track work
+
+[cols="2,5",options="header"]
+|===
+| Command | What it does
+
+| `frg checklist`
+| Persistent workflow checklist state under .forge/checklists/
+
+| `frg task`
+| Task tracking with CQL-backed kanban board
+
+| `frg sheet`
+| Google Sheets ↔ forge task board sync
+|===
+
+.Parts of `frg checklist`
+[cols="2,5",options="header"]
+|===
+| Command | What it does
+
+| `frg checklist create`
+| Create a new checklist with the given items (comma-separated titles)
+
+| `frg checklist create-dag`
+| Create a dependency-aware checklist from a JSON file
+
+| `frg checklist list`
+| List all checklists in .forge/checklists/
+
+| `frg checklist show`
+| Show a checklist
+
+| `frg checklist validate`
+| Validate dependency references and cycles
+
+| `frg checklist ready`
+| Show pending items whose dependencies are completed
+
+| `frg checklist attempt-start`
+| Start a bounded checklist-item attempt
+
+| `frg checklist attempt-finish`
+| Finish the active bounded checklist-item attempt
+
+| `frg checklist wait`
+| Put an item behind a typed waiting gate
+
+| `frg checklist review`
+| Atomically apply a structured review and its follow-ups
+
+| `frg checklist resolve`
+| Resolve a non-review waiting gate back to pending
+
+| `frg checklist score`
+| Explain effective scores for incomplete checklist items
+
+| `frg checklist claim`
+| Claim ready items for an agent with a lease
+
+| `frg checklist set`
+| Set an item's status: pending, in_progress, completed, blocked
+
+| `frg checklist note`
+| Attach a note to an item
+
+| `frg checklist release`
+| Release a claimed item back to pending
+
+| `frg checklist delete`
+| Delete a checklist
+|===
+
+.Parts of `frg task`
+[cols="2,5",options="header"]
+|===
+| Command | What it does
+
+| `frg task create`
+| Create a new task
+
+| `frg task update`
+| Update an existing task
+
+| `frg task get`
+| Get a task with its links and comments
+
+| `frg task list`
+| List tasks with optional filters
+
+| `frg task link`
+| Link two tasks (parent → child)
+
+| `frg task delete`
+| Delete tasks. A task with links or comments is refused unless --force, which deletes those with it. A missing id is an error, not a no-op
+
+| `frg task unlink`
+| Remove a link between two tasks
+
+| `frg task comment`
+| Add a comment to a task
+
+| `frg task board`
+| Show the kanban board
+|===
+
+.Parts of `frg sheet`
+[cols="2,5",options="header"]
+|===
+| Command | What it does
+
+| `frg sheet auth`
+| Run the interactive Google OAuth consent flow for `alias` and cache its refresh token, so later pull/push runs don't need to re-consent
+
+| `frg sheet pull`
+| Pull open rows from the sheet into the forge task board, creating or updating tasks per the alias's mapping
+
+| `frg sheet push`
+| Push a task's status/fix-version/resolution-notes back to its sheet row
+|===
+
+=== Index code
+
+[cols="2,5",options="header"]
+|===
+| Command | What it does
+
+| `frg ingest`
+| Index supported source code in configured Ferrosa or ingest other content into memory
+
+| `frg code-stats`
+| Read code graph counters and optional symbol neighbors from Ferrosa
+
+| `frg worktrees`
+| Inspect linked worktrees, or continuously index their code changes
+|===
+
+=== Read web pages and add documents to memory
+
+[cols="2,5",options="header"]
+|===
+| Command | What it does
+
+| `frg fetch-url`
+| Fetch a web page as trusted read-only text (no persistence)
+
+| `frg web-search`
+| Search via an explicitly configured trusted backend (SearXNG)
+
+| `frg ingest-url`
+| Ingest a web page into a knowledge graph
+
+| `frg ingest-paper`
+| Ingest an academic paper into a knowledge graph
+
+| `frg ingest-corpus`
+| Ingest corpus markdown distillation files into a knowledge graph
+
+| `frg ingest-descriptions`
+| Extract one-line descriptions for public entities (LLM-backed)
+
+| `frg fmem-skill-ingest`
+| Ingest the SKILL.md catalog into ferrosa-memory via the `ingest_skill` MCP tool
+
+| `frg context-check`
+| Check ferrosa-memory context for a project (entity counts by type)
+|===
+
+=== Connect agents
+
+[cols="2,5",options="header"]
+|===
+| Command | What it does
+
+| `frg init`
+| Install/uninstall Claude Code hooks
+
+| `frg plugin`
+| Install the forge plugin into a coding agent harness, through its own CLI
+
+| `frg hook`
+| Process tool output as a Claude Code hook (thin delegator)
+
+| `frg context`
+| Show or clear session context tracking (files/symbols seen by LLM)
+
+| `frg tool-aliases`
+| Return tool alias map for resolving common tool name mismatches
+
+| `frg mcp-probe`
+| Probe a live MCP draft HTTP endpoint for the documented supported subset
+|===
+
+=== See what Forge saved you
+
+[cols="2,5",options="header"]
+|===
+| Command | What it does
+
+| `frg gain`
+| Show token savings analytics
+
+| `frg analytics`
+| Show detailed filter analytics for post-analysis
+
+| `frg clear-analytics`
+| Clear all analytics data (filter_log and command_log)
+
+| `frg discover`
+| Scan project and suggest optimization opportunities with estimated savings
+|===

@@ -1,0 +1,6 @@
+{
+...
+  "files": 1,
+...
+}
+{"file":"pricing.py","language":"Python","cyclomatic":6,"cognitive":1,"partial":false,"coverage":null}

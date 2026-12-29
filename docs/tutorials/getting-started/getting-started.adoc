@@ -1,0 +1,222 @@
+= Install Forge and connect an agent
+:page-id: getting-started
+
+Forge is one program, `frg`.
+It runs your builds and tests and gives back a short result, searches and outlines code, and keeps checklists and a task board.
+You can use it from a terminal, and a coding agent can use the same functions as MCP tools.
+
+Forge is a developer preview: command options and tool names can still change before version 1.0.
+
+This page installs `frg`, tries it, and connects it to Claude Code and Codex.
+None of these steps needs a database or an account.
+
+== What you need
+
+* macOS on Apple silicon, or Linux on x86_64 or arm64.
+* `curl` and `tar`, which macOS and most Linux systems already have.
+* Claude Code or Codex, if you want to connect an agent. You can add one later.
+
+There is also an archive for Windows on x86_64 (`frg-windows-x86_64.zip`) on the https://github.com/ferrosadb/forge/releases/latest[release page].
+The commands on this page are for macOS and Linux.
+
+== Install
+
+Go to a new folder and pick the archive for your computer:
+
+[source,bash]
+----
+include::steps.sh[tag=choose]
+----
+
+Download the archive and the list of checksums:
+
+[source,bash]
+----
+include::steps.sh[tag=download]
+----
+
+Check that the download is complete and unchanged.
+This must print the name of the archive followed by `OK`.
+If it does not, stop and download the files again:
+
+[source,bash]
+----
+include::steps.sh[tag=verify]
+----
+
+Put `frg` in `~/.local/bin` and add that folder to the search path of this terminal.
+The last line prints the installed version:
+
+[source,bash]
+----
+include::steps.sh[tag=unpack]
+----
+
+.You should see
+[.output]
+----
+include::expected/version.txt[]
+----
+
+A nightly build ends in `-nightly`.
+
+Add the same folder to your shell profile, so that new terminals find `frg` too:
+
+[source,bash]
+----
+include::steps.sh[tag=profile]
+----
+
+=== Other ways to install
+
+* Homebrew: `brew install ferrosadb/tap/forge` on macOS with Apple silicon or Linux on x86_64. See the https://github.com/ferrosadb/homebrew-tap[Ferrosa tap].
+* From source: see https://github.com/ferrosadb/forge/blob/main/CONTRIBUTING.md[CONTRIBUTING.md].
+
+The package called `forge` on crates.io is a different project.
+`cargo install forge` does not install this program.
+
+== Try it
+
+`frg run` runs a command and shortens what it prints.
+Short output like this one stays as it is:
+
+[source,bash]
+----
+include::steps.sh[tag=first-run]
+----
+
+.You should see
+[.output]
+----
+include::expected/first-run.txt[]
+----
+
+After the output, `frg run` adds one status line that starts with `frg: ok` or `frg: FAIL`.
+It holds the exit code, the time taken and the command.
+In the results on these pages, `+...+` stands for lines that are left out because they differ on each computer or do not matter here.
+
+`frg run` ends with the exit code of the command it ran, so scripts can rely on it.
+This command fails because the file does not exist:
+
+[source,bash,expect-exit=2]
+----
+include::steps.sh[tag=first-failure]
+----
+
+.You should see
+[.output]
+----
+include::expected/first-failure.txt[]
+----
+
+`frg grep` searches the files in a folder.
+Most Forge commands print JSON; `--pretty` adds line breaks:
+
+[source,bash]
+----
+include::steps.sh[tag=first-search]
+----
+
+.You should see
+[.output]
+----
+include::expected/first-search.txt[]
+----
+
+xref:../everyday-tools/everyday-tools.adoc[Run, search and check code] shows these commands on a real project.
+
+== Connect Claude Code
+
+This registers Forge for your user account, so that it is there in every project:
+
+[source,bash]
+----
+include::steps.sh[tag=claude-add]
+----
+
+Check it.
+Claude Code starts `frg` and asks it for its tools.
+It does this only in folders that it trusts, so go to your home folder first:
+
+[source,bash]
+----
+include::steps.sh[tag=claude-check]
+----
+
+.You should see
+[.output]
+----
+include::expected/claude-check.txt[]
+----
+
+The line to look for is the one that ends in `Connected`.
+If Claude Code is open, restart it.
+Then ask it, for example, "Which Forge tools do you have?"
+
+The entry is stored in `~/.claude.json`.
+Claude Code does not read MCP servers from `~/.claude/settings.json`.
+
+== Connect Codex
+
+[source,bash]
+----
+include::steps.sh[tag=codex-add]
+----
+
+[source,bash]
+----
+include::steps.sh[tag=codex-check]
+----
+
+.You should see
+[.output]
+----
+include::expected/codex-check.txt[]
+----
+
+Restart Codex if it is open.
+The entry is stored in `~/.codex/config.toml`.
+
+== Connect another MCP client
+
+Any client that starts MCP servers over standard input and output can use Forge.
+Give it these two values:
+
+* command: the full path of `frg`. `command -v frg` prints it.
+* arguments: `--mcp`
+
+Forge can also listen over HTTP, but that mode follows a draft version of the MCP standard and rejects current clients.
+Use the standard input and output mode.
+
+== Optional: hints for very large files
+
+This step is for Claude Code only.
+It adds two hooks.
+Before Claude Code reads a very large file, a hook suggests `frg digest` or `frg excerpt`, which return the parts that matter.
+
+[source,bash]
+----
+include::steps.sh[tag=hooks-install]
+----
+
+[source,bash]
+----
+include::steps.sh[tag=hooks-show]
+----
+
+.You should see
+[.output]
+----
+include::expected/hooks-show.txt[]
+----
+
+Forge adds only its own two entries to `~/.claude/settings.json` and leaves your other settings alone.
+If the file already exists, Forge first copies it to `~/.ferrosa/backups/harness/`.
+
+== What next
+
+* xref:../everyday-tools/everyday-tools.adoc[Run, search and check code with Forge]
+* xref:../task-board/task-board.adoc[Track work with checklists and the task board]
+* xref:../code-index/code-index.adoc[Index code and find callers]
+* xref:../operate/operate.adoc[Upgrade, remove and troubleshoot Forge]
+* xref:../reference/reference.adoc[Commands, MCP tools, hooks and configuration]

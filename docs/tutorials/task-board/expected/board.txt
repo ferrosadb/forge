@@ -1,0 +1,6 @@
+draft []
+triage []
+ready []
+in_progress ['Refuse a discount above 100 percent']
+blocked []
+complete ['Test a discount of 150 percent']
