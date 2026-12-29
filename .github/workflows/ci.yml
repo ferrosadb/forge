@@ -172,6 +172,90 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+  # The pages in docs/tutorials: their format, their names, and whether they
+  # render. No command from a page runs here; the tutorials job does that.
+  docs-check:
+    name: Tutorial format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - name: The checker is the shared, unchanged one
+        run: cd scripts/docs && sha256sum --check --strict doc_blocks.sha256
+      - name: Tests of the checker
+        run: python3 scripts/docs/test_doc_blocks.py
+      - name: Check the pages and README
+        run: python3 scripts/docs/doc_blocks.py check docs/tutorials --readme README.md
+      - name: Render the pages, warnings are errors
+        run: |
+          gem install --user-install --no-document asciidoctor -v 2.0.20
+          "$(ruby -e 'print Gem.user_dir')/bin/asciidoctor" --failure-level=WARN \
+            -D "$RUNNER_TEMP/rendered" -R docs/tutorials 'docs/tutorials/*/*.adoc'
+
+  # Runs every command in docs/tutorials as a new user would, with this
+  # commit's frg in place of the published download, and compares the output
+  # that the pages show. The board pages install the published database.
+  tutorials:
+    name: Tutorials (${{ matrix.os }})
+    needs: fmt-lint
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            archive: frg-linux-x86_64.tar.gz
+          - os: macos-15
+            archive: frg-macos-aarch64.tar.gz
+    runs-on: ${{ matrix.os }}
+    env:
+      ARCHIVE: ${{ matrix.archive }}
+      RELEASE: https://github.com/ferrosadb/forge/releases/latest/download
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable @ 2026-04-25
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
+      - name: Build and pack frg as the release does
+        run: |
+          cargo build --release --bin frg
+          bash scripts/stage-release-archive.sh . target/release/frg "$RUNNER_TEMP/package"
+          mkdir "$RUNNER_TEMP/dist"
+          cd "$RUNNER_TEMP/dist"
+          tar -C ../package -czf "$ARCHIVE" .
+          shasum -a 256 "./$ARCHIVE" > SHA256SUMS
+          {
+            echo "serve $RELEASE/$ARCHIVE $ARCHIVE"
+            echo "serve $RELEASE/SHA256SUMS SHA256SUMS"
+          } > prelude
+      # The pages register frg with both agents. That needs no login.
+      - name: Install Claude Code and Codex
+        run: npm install --global @anthropic-ai/claude-code@2.1.358 @openai/codex@0.180.0
+      # What the pages list under "What you need", and a systemd user session
+      # for the database service.
+      - name: Prepare the Linux account
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes python3-venv
+          sudo loginctl enable-linger "$USER"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+      - name: Run all pages
+        if: runner.os == 'Linux'
+        run: python3 scripts/docs/doc_blocks.py run docs/tutorials --page getting-started --page everyday-tools --page task-board --page code-index --page reference --page operate --platform linux --job tutorials --real-home --prelude "$RUNNER_TEMP/dist/prelude" --transcript tutorials-transcript.txt
+      - name: Run the pages that need no database
+        if: runner.os == 'macOS'
+        run: python3 scripts/docs/doc_blocks.py run docs/tutorials --page getting-started --page everyday-tools --page reference --page operate --platform macos --job tutorials --home "$RUNNER_TEMP/home" --prelude "$RUNNER_TEMP/dist/prelude" --transcript tutorials-transcript.txt
+      - name: Keep the transcript
+        if: ${{ always() && hashFiles('tutorials-transcript.txt') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tutorials-${{ matrix.os }}
+          path: tutorials-transcript.txt
+          if-no-files-found: error
+          retention-days: 14
+
   # Dependency Advisories (cargo-deny) lives in security.yml, under the same
   # job name, where the weekly cron also runs it.
 
