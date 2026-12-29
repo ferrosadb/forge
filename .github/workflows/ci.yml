@@ -175,17 +175,16 @@ jobs:
   # Dependency Advisories (cargo-deny) lives in security.yml, under the same
   # job name, where the weekly cron also runs it.
 
-  # memory-public (the old public mirror of ferrosa-memory-private) is NOT TO
-  # BE USED. Fails the build on any tracked reference to it; see the warning
-  # at the top of CLAUDE.md.
-  memory-public-guard:
-    name: No memory-public
+  # Everything here is public, so it may name only public repositories; see
+  # CLAUDE.md.
+  public-names-guard:
+    name: Only public names
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-      - name: Guard against memory-public
-        run: bash scripts/guard-no-memory-public.sh
+      - name: Guard against names of unpublished repositories
+        run: bash scripts/guard-public-names.sh
       - name: Guard tests
-        run: bash tests/test_guard_no_memory_public.sh
+        run: bash tests/test_guard_public_names.sh
       - name: Release archive carries plugin/
         run: bash tests/test_stage_release_archive.sh
