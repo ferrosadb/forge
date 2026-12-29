@@ -1,5 +1,5 @@
-# Pin the Rust toolchain so local builds and CI use one compiler, in lockstep
-# with ferrosa, ferrosa-memory-private, ferrosa-dbaas and ferrosa-mobile.
+# Pin the Rust toolchain so local builds and CI use one compiler, the same one
+# as ferrosa and ferrosa-memory.
 #
 # Unpinned, CI took the runner's "stable". When Rust 1.100.0 became stable,
 # workspace coverage under cargo-llvm-cov 0.8.4 dropped from about 72% to about

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The release archive must carry plugin/ (t_66745c8e, DT-97).
+# The release archive must carry plugin/.
 #
-# ferrosa-installer copies <forge release>/plugin into the macOS package as the
+# The installer copies <forge release>/plugin into the macOS package as the
 # forge harness plugin. No forge release ever carried it, so every installer
 # package shipped with no forge plugin and set up no harness. These cases run
 # scripts/stage-release-archive.sh against throwaway source trees.

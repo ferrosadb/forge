@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Stage one Unix release archive's contents (t_66745c8e, DT-97).
+# Stage one Unix release archive's contents.
 #
 #     scripts/stage-release-archive.sh <source-root> <built-frg> <package-dir>
 #
 # Lays out, at the archive root: frg, README.md, LICENSE and plugin/ (the
-# Claude Code / Codex marketplace ferrosa-installer copies into its package as
+# Claude Code / Codex marketplace the installer copies into its package as
 # the forge harness plugin). A source root with no plugin/, or with a plugin/
 # that is not a complete marketplace, is an error: an archive without it ships
 # an installer that sets up no harness, which is what every release before this
