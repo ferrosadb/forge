@@ -202,8 +202,11 @@ jobs:
             echo "Release $TAG_NAME already exists; refusing to mutate immutable release artifacts" >&2
             exit 1
           }
-          gh release create "$TAG_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --verify-tag \
-            --title "$TAG_NAME" \
-            --generate-notes
+          # A nightly has a date as its tag. It is a prerelease, so that
+          # releases/latest, which the documentation downloads, stays on the
+          # newest stable version.
+          options=(--verify-tag --title "$TAG_NAME" --generate-notes)
+          if [[ "$TAG_NAME" =~ ^v[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]{4}$ ]]; then
+            options+=(--prerelease)
+          fi
+          gh release create "$TAG_NAME" dist/* --repo "$GITHUB_REPOSITORY" "${options[@]}"

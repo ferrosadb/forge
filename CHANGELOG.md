@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+
+- A nightly is published as a prerelease, so `releases/latest` is the newest
+  stable version.
+
 ### Fixed
 
 - `frg format-fix --check` exits with 1 when a file is not formatted or a
