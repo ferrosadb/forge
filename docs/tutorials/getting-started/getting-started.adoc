@@ -58,9 +58,10 @@ include::steps.sh[tag=unpack]
 include::expected/version.txt[]
 ----
 
-A nightly build ends in `-nightly`.
+The version can end in `-nightly`. It is still the release that the project marks as the latest.
 
-Add the same folder to your shell profile, so that new terminals find `frg` too:
+Add the same folder to your shell profile, so that new terminals find `frg` too.
+The last line adds it only if it is not there yet:
 
 [source,bash]
 ----
@@ -69,7 +70,7 @@ include::steps.sh[tag=profile]
 
 === Other ways to install
 
-* Homebrew: `brew install ferrosadb/tap/forge` on macOS with Apple silicon or Linux on x86_64. See the https://github.com/ferrosadb/homebrew-tap[Ferrosa tap].
+* Homebrew: `brew install ferrosadb/tap/forge` on macOS with Apple silicon, or on Linux. See the https://github.com/ferrosadb/homebrew-tap[Ferrosa tap].
 * From source: see https://github.com/ferrosadb/forge/blob/main/CONTRIBUTING.md[CONTRIBUTING.md].
 
 The package called `forge` on crates.io is a different project.

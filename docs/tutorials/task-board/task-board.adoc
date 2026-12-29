@@ -179,7 +179,8 @@ include::expected/create.txt[]
 
 Every new task starts in `triage`.
 You use the `task_id` in the commands that follow.
-To copy the blocks on this page as they are, keep the id in a variable:
+The command above also wrote the task to the file `new-task.json`.
+To copy the blocks on this page as they are, take the id from it and keep it in a variable:
 
 [source,bash]
 ----

@@ -57,11 +57,11 @@ frg task list
 # end::empty[]
 
 # tag::create[]
-frg --pretty task create --title "Refuse a discount above 100 percent" --body "apply_discount accepts any number" --priority 60
+frg --pretty task create --title "Refuse a discount above 100 percent" --body "apply_discount accepts any number" --priority 60 | tee new-task.json
 # end::create[]
 
 # tag::id[]
-task=$(frg task list | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["task_id"])')
+task=$(python3 -c 'import json; print(json.load(open("new-task.json"))["task_id"])')
 # end::id[]
 
 # tag::start[]

@@ -292,7 +292,8 @@ Exit codes tell you whether the command worked, not whether it found something:
 | The command line was wrong
 |===
 
-`frg format-fix --check` is an exception: versions after 0.22.0 end with exit code 1 when a file is not formatted.
+`frg format-fix --check` is an exception: it ends with exit code 1 when a file is not formatted.
+Version 0.22.0-nightly and older end with 0 in that case.
 
 To stop a script when there is a finding, test the JSON.
 This ends with exit code 1, because dropping the column is a breaking change:

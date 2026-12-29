@@ -37,7 +37,9 @@ case "$SHELL" in
   */zsh) profile=~/.zshrc ;;
   *)     profile=~/.bashrc ;;
 esac
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$profile"
+line='export PATH="$HOME/.local/bin:$PATH"'
+touch "$profile"
+grep -qxF "$line" "$profile" || echo "$line" >> "$profile"
 # end::profile[]
 
 # tag::first-run[]

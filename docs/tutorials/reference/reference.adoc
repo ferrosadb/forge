@@ -192,5 +192,5 @@ include::expected/filters-check.txt[]
 ----
 
 Forge stops with an error when it cannot use the file.
-Version 0.22.0 and older ignore such a file and show a built-in rule here.
+Version 0.22.0-nightly and older ignore such a file and show a built-in rule here.
 The names you can use are `test-summary`, `lint-dedup`, `diff-filter` and `log-distill`.

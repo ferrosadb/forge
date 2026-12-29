@@ -33,6 +33,8 @@ include::steps.sh[tag=upgrade-install]
 include::expected/upgrade-install.txt[]
 ----
 
+The version can end in `-nightly`. It is still the release that the project marks as the latest.
+
 Restart Claude Code and Codex.
 An agent that is already running keeps the old `frg` until then.
 

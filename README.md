@@ -64,11 +64,13 @@ case "$SHELL" in
   */zsh) profile=~/.zshrc ;;
   *)     profile=~/.bashrc ;;
 esac
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$profile"
+line='export PATH="$HOME/.local/bin:$PATH"'
+touch "$profile"
+grep -qxF "$line" "$profile" || echo "$line" >> "$profile"
 ```
 
 With Homebrew, use `brew install ferrosadb/tap/forge` instead (macOS on Apple
-silicon, or Linux on x86_64). An archive for Windows is on the
+silicon, or Linux). An archive for Windows is on the
 [release page](https://github.com/ferrosadb/forge/releases/latest). To build
 Forge yourself, see [CONTRIBUTING.md](CONTRIBUTING.md#install-from-source).
 
