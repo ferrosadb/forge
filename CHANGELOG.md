@@ -7,20 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
-### Changed
-
-- A nightly is published as a prerelease, so `releases/latest` is the newest
-  stable version.
-
-### Fixed
-
-- `frg format-fix --check` exits with 1 when a file is not formatted or a
-  formatter could not run. It always ended with 0, so it could not fail a CI
-  job.
-- A `filters.toml` that cannot be read, is not valid TOML, or has an invalid
-  pattern is an error that names the file. It was ignored without a word.
-
-## [0.22.0] - 2026-12-28
+## [0.22.0] - 2026-12-29
 
 The stable forge pinned by the Ferrosa installer 0.8.7.
 
@@ -38,6 +25,8 @@ The stable forge pinned by the Ferrosa installer 0.8.7.
 ### Changed
 
 - An explicit reindex from the Code inspector recomputes static analysis (#91).
+- A nightly is published as a prerelease, so `releases/latest` is the newest
+  stable version.
 
 ### Fixed
 
@@ -46,6 +35,11 @@ The stable forge pinned by the Ferrosa installer 0.8.7.
 - `frg` lists and shows every task, through the status index (#72).
 - `test-summary` reports each failure's own reason for pytest and cargo (#71).
 - Dependencies: rustls, rustls-webpki, webpki-roots and tokio advisories (#67).
+- `frg format-fix --check` exits with 1 when a file is not formatted or a
+  formatter could not run. It always ended with 0, so it could not fail a CI
+  job.
+- A `filters.toml` that cannot be read, is not valid TOML, or has an invalid
+  pattern is an error that names the file. It was ignored without a word.
 
 ## [0.21.0] - 2026-12-12
 
