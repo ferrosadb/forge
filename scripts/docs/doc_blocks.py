@@ -953,8 +953,12 @@ class PageFailed(Exception):
     """A block did not do what the page says."""
 
 
-# pipefail and the ERR trap find a failure in the middle of a region.
-CATCH_FAILURES = "set -o pipefail; trap 'printf \"exit %s: %s\\n\" \"$?\" \"$BASH_COMMAND\" >>{file}' ERR"
+# pipefail and the ERR trap find a failure in the middle of a region. The trap
+# runs again for the line that pastes the region, which is in no file: skip that.
+CATCH_FAILURES = (
+    "set -o pipefail; trap 'case ${{BASH_SOURCE:-}} in "
+    "?*) printf \"exit %s: %s\\n\" \"$?\" \"$BASH_COMMAND\" >>{file} ;; esac' ERR"
+)
 
 
 class Terminal:
@@ -976,9 +980,8 @@ class Terminal:
         self.process.stdin.flush()
 
     def failed_commands(self) -> list:
-        """Commands that failed inside the last region, without our own call."""
-        lines = self.failures.read_text(encoding="utf-8").splitlines()
-        return [line for line in lines if f": . {self.folder}" not in line and " answer " not in line]
+        """Commands that failed inside the last region."""
+        return self.failures.read_text(encoding="utf-8").splitlines()
 
     def start(self, region: str, answers: str = "") -> Path:
         """Paste a region. Return the file that receives its output."""
@@ -1405,6 +1408,8 @@ def parse_options(arguments: list):
 def main(arguments: list) -> int:
     if arguments[:1] == ["answer"]:  # called by Terminal.start, not by people
         return answer_prompts(arguments[1], arguments[2], arguments[3:])
+    # A job in the background starts with Ctrl+C ignored, and so would the pages.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     options = parse_options(arguments)
     root, readmes = Path(options.root), [Path(p) for p in options.readme]
     if not root.is_dir():

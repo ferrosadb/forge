@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -532,7 +533,7 @@ class RunRules(DocCase):
         self.assert_fails("again ended with exit 1, not 0")
 
     def test_expected_exit(self):
-        self.swap(self.steps, 'echo "again $NAME"', "(exit 3)")
+        self.swap(self.steps, 'echo "again $NAME"', "sh -c 'exit 3'")
         self.swap(self.page, "settings.\n\n[source,bash]", "settings.\n\n[source,bash,expect-exit=3]")
         self.assert_runs()
         self.swap(self.page, "expect-exit=3", "expect-exit=4")
@@ -602,7 +603,9 @@ class RunRules(DocCase):
                   "In a second terminal:\n" + block("serve", ",role=long-running,terminal=second")
                   + "\nPress Ctrl+C in the second terminal.")
         self.swap(self.page, "second terminal.\n\n[source,bash]", "second terminal.\n\n[source,bash,stops=second]")
-        self.assert_has("| first | 3 | 1 | 0 | 0 | passed |", self.assert_runs())
+        for start in (signal.default_int_handler, signal.SIG_IGN):  # in the foreground, in the background
+            self.addCleanup(signal.signal, signal.SIGINT, signal.signal(signal.SIGINT, start))
+            self.assert_has("| first | 3 | 1 | 0 | 0 | passed |", self.assert_runs())
 
     def test_long_running_program_that_stops(self):
         self.swap(self.steps, "# tag::again[]", region("serve", "echo cannot start; false") + "\n# tag::again[]")
