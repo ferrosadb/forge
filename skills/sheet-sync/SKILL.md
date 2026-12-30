@@ -12,7 +12,7 @@ Priority, MVP flag, early/terminal Status); the board owns dev progress
 
 ## One-time setup
 
-1. Copy `crates/sheet-sync/examples/spoton-qa.toml` (or author your own) to
+1. Copy `crates/sheet-sync/examples/bug-tracker.toml` (or author your own) to
    `.forge/sheets/<alias>.toml` — this path is git-ignored, so it's local
    config, not a commit target.
 2. Edit `spreadsheet_id`, `tab`, and the `[columns]` map (sheet header string

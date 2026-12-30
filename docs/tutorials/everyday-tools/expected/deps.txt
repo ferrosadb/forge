@@ -1,0 +1,11 @@
+{
+  "ecosystems": [
+    "python"
+  ],
+  "files_parsed": [
+    "requirements.txt"
+  ],
+  "package_count": 1,
+  "findings": [],
+...
+}

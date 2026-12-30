@@ -1,0 +1,6 @@
+{
+  "settings_path": "/home/you/.claude/settings.json",
+  "forge_hooks_installed": true,
+  "hook_status": "current",
+  "hook_schema_version": "1"
+}

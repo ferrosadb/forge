@@ -1,0 +1,14 @@
+{
+  "task": {
+    "task_id": "t_00000001",
+    "title": "Refuse a discount above 100 percent",
+    "body": "apply_discount accepts any number",
+    "status": "in_progress",
+...
+  "recent_comments": [
+    {
+...
+      "author": "agent",
+      "body": "The check goes at the top of apply_discount",
+...
+}

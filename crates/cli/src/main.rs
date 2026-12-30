@@ -449,7 +449,8 @@ enum Commands {
         #[arg(default_value = ".")]
         dir: PathBuf,
 
-        /// Dry-run: report what would change without modifying files
+        /// Dry-run: report what would change without modifying files. Exits with 1
+        /// when a file is not formatted or a formatter could not run
         #[arg(long)]
         check: bool,
     },
@@ -5485,7 +5486,7 @@ fn main() -> anyhow::Result<()> {
             args,
         } => {
             if list_filters {
-                let registry = forge_shared::filters::FilterRegistry::load();
+                let registry = forge_shared::filters::FilterRegistry::load()?;
                 let info = serde_json::json!({
                     "filters": registry.list(),
                     "fallback": &registry.fallback,
@@ -5496,7 +5497,7 @@ fn main() -> anyhow::Result<()> {
             }
 
             let full_cmd = args.join(" ");
-            let registry = forge_shared::filters::FilterRegistry::load();
+            let registry = forge_shared::filters::FilterRegistry::load()?;
             let project_dir = std::env::current_dir()
                 .ok()
                 .map(|p| p.display().to_string());
@@ -5960,6 +5961,9 @@ fn main() -> anyhow::Result<()> {
         Commands::FormatFix { dir, check } => {
             let result = forge_format_fix::format_fix(&dir, check)?;
             println!("{}", forge_shared::emit_json(&result, cli.pretty)?);
+            if result.failed(check) {
+                std::process::exit(1);
+            }
         }
 
         Commands::MergeCheck {
@@ -7050,7 +7054,7 @@ mod token_bloat_tests {
 
     #[test]
     fn filtering_never_returns_more_bytes_than_the_raw_output() {
-        let registry = forge_shared::filters::FilterRegistry::load();
+        let registry = forge_shared::filters::FilterRegistry::load().unwrap();
         let raw = "SwiftCompile Foo.swift -Werror=non-modular-include-in-framework-module";
         let result = filter_output(&registry, "xcodebuild test", raw, false);
         assert!(result.output.len() <= raw.len());
@@ -7058,7 +7062,7 @@ mod token_bloat_tests {
 
     #[test]
     fn expanding_fallback_returns_raw_output_after_specialized_filter_failure() {
-        let registry = forge_shared::filters::FilterRegistry::load();
+        let registry = forge_shared::filters::FilterRegistry::load().unwrap();
         let raw = "hello\n";
         let result = filter_output(&registry, "cargo test", raw, false);
 

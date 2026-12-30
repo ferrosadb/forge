@@ -1,0 +1,152 @@
+= Upgrade, remove and troubleshoot Forge
+:page-id: operate
+:requires: getting-started
+
+This page is for a Forge that you installed as in xref:../getting-started/getting-started.adoc[Install Forge and connect an agent].
+
+If this is a new terminal and it does not find `frg`, set the search path:
+
+[source,bash]
+----
+include::steps.sh[tag=path]
+----
+
+== Upgrade
+
+Download the newest archive and its checksums over the old ones:
+
+[source,bash]
+----
+include::steps.sh[tag=upgrade-download]
+----
+
+When the check prints `OK`, replace the program:
+
+[source,bash]
+----
+include::steps.sh[tag=upgrade-install]
+----
+
+.You should see
+[.output]
+----
+include::expected/upgrade-install.txt[]
+----
+
+The version can end in `-nightly`. It is still the release that the project marks as the latest.
+
+Restart Claude Code and Codex.
+An agent that is already running keeps the old `frg` until then.
+
+The https://github.com/ferrosadb/forge/blob/main/CHANGELOG.md[changelog] says what changed.
+If you installed Forge with Homebrew, use `brew upgrade ferrosadb/tap/forge` instead.
+
+Your checklists, the task board and the settings stay as they are.
+
+== Troubleshoot
+
+=== The task board cannot be reached
+
+`Error: cannot reach the task board at` and an address means that no database answers there.
+The example asks for a port that nothing listens on:
+
+[source,bash,expect-exit=1]
+----
+include::steps.sh[tag=unreachable]
+----
+
+The message names the address, the user, and the setting that each one came from.
+
+* If the address is right, check that the database runs: `+curl http://127.0.0.1:9090/readyz+` prints `{"ready":true}`.
+* If the address is wrong, look at the setting that the message names. xref:../task-board/task-board.adoc[The task board page] lists the places Forge reads.
+* `bad credentials` further down in the message means that the user or the password is wrong.
+
+=== The keyspace does not exist
+
+`keyspace not found: agent_memory` means that the database runs but has no place for the board yet.
+Create the keyspace as in xref:../task-board/task-board.adoc[Track work with checklists and the task board].
+
+=== The agent does not see the Forge tools
+
+* Restart the agent. It reads the list of servers when it starts.
+* For Claude Code, run `claude mcp get forge`. The status must be `Connected`, and the command must be the full path of an `frg` that exists.
+* For Codex, run `codex mcp get forge`.
+* If `claude mcp list` shows `forge` twice, one entry comes from your user settings and one from a `.mcp.json` file in the project. Remove the one you do not want.
+
+=== `frg run` hides something you need
+
+Run the command again with `frg run --tee --`.
+When the command fails, the status line ends in `raw=` and the path of the complete output.
+
+=== The shell does not find `frg`
+
+Add the folder to your search path, as at the top of this page.
+To make it permanent, repeat the profile step in xref:../getting-started/getting-started.adoc[Install Forge and connect an agent].
+
+=== Get help
+
+Report a problem in the https://github.com/ferrosadb/forge/issues[issue list].
+Include the output of `frg --version`, your system, and the command you ran.
+
+== Remove Forge
+
+Remove the hooks from Claude Code:
+
+[source,bash]
+----
+include::steps.sh[tag=remove-hooks]
+----
+
+If you ran `frg init` without `--global` in a project, also run `frg init --uninstall` there.
+
+Remove Forge from the agents that you connected:
+
+[source,bash]
+----
+include::steps.sh[tag=remove-claude]
+----
+
+[source,bash]
+----
+include::steps.sh[tag=remove-codex]
+----
+
+Remove the program and the download:
+
+[source,bash]
+----
+include::steps.sh[tag=remove-program]
+----
+
+Forge keeps a history of the commands you ran with it, saved outputs, a cache of the code index, and your own `filters.toml`.
+Remove them:
+
+.macOS only
+[source,bash,role=only,platform=macos,tested-by=tutorials]
+----
+include::steps.sh[tag=remove-data-macos]
+----
+
+.Linux only
+[source,bash,role=only,platform=linux,tested-by=tutorials]
+----
+include::steps.sh[tag=remove-data-linux]
+----
+
+Remove the settings for the task board:
+
+[source,bash]
+----
+include::steps.sh[tag=remove-settings]
+----
+
+These steps leave three things in place:
+
+* the line in your shell profile that adds `~/.local/bin` to the search path, because other programs use that folder too
+* the `.forge` folders in your projects, which hold your checklists
+* the task board, which is in the database
+
+Copies of the agent settings from before a change are in `~/.ferrosa/backups/harness`.
+You can delete them, but do not delete the rest of `~/.ferrosa` if you use Ferrosa Database.
+
+If you installed Forge with Homebrew, use `brew uninstall ferrosadb/tap/forge` in place of the program step.

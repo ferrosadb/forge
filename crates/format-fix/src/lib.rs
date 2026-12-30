@@ -23,6 +23,22 @@ pub struct FormatResult {
     pub all_changed_files: Vec<String>,
 }
 
+impl FormatResult {
+    /// Whether the command must end with an error code. A check passes only
+    /// when every formatter ran and found nothing to change: a formatter that
+    /// is missing or did not start has checked nothing. When fixing, only a
+    /// formatter that failed is an error.
+    pub fn failed(&self, check: bool) -> bool {
+        self.formatters_run.iter().any(|run| {
+            if check {
+                run.status != "clean"
+            } else {
+                run.status == "error"
+            }
+        })
+    }
+}
+
 /// Result of a single formatter invocation.
 #[derive(Debug, Serialize)]
 pub struct FormatterRun {
@@ -192,7 +208,17 @@ fn run_formatter_check(spec: &FormatterSpec, dir: &Path) -> FormatterRun {
             .filter(|l| !l.is_empty())
             .map(|l| l.to_string())
             .collect();
-        if dirty_files.is_empty() {
+        if !success {
+            // gofmt ends with an error when it cannot parse a file, also when
+            // it lists nothing. That is not clean code.
+            FormatterRun {
+                language: spec.language.clone(),
+                command: cmd_display,
+                files_changed: dirty_files,
+                status: "error",
+                reason: Some(stderr.trim().to_string()),
+            }
+        } else if dirty_files.is_empty() {
             FormatterRun {
                 language: spec.language.clone(),
                 command: cmd_display,
@@ -373,6 +399,54 @@ mod tests {
         assert!(json["formatters_run"][0].get("reason").is_none());
         // The "skipped" run should have a "reason" key.
         assert_eq!(json["formatters_run"][1]["reason"], "ruff not found");
+    }
+
+    fn result_with(status: &'static str) -> FormatResult {
+        FormatResult {
+            status,
+            formatters_run: vec![FormatterRun {
+                language: "Rust".to_string(),
+                command: "cargo fmt --check".to_string(),
+                files_changed: vec![],
+                status,
+                reason: None,
+            }],
+            total_files_changed: 0,
+            all_changed_files: vec![],
+        }
+    }
+
+    #[test]
+    fn a_check_passes_only_when_the_formatter_ran_and_found_nothing() {
+        assert!(!result_with("clean").failed(true));
+        assert!(result_with("fixed").failed(true));
+        assert!(result_with("error").failed(true));
+        assert!(result_with("skipped").failed(true));
+    }
+
+    #[test]
+    fn a_fix_fails_only_when_the_formatter_failed() {
+        assert!(!result_with("clean").failed(false));
+        assert!(!result_with("fixed").failed(false));
+        assert!(!result_with("skipped").failed(false));
+        assert!(result_with("error").failed(false));
+    }
+
+    #[test]
+    fn a_formatter_that_lists_nothing_because_it_failed_is_an_error() {
+        // `ls` ends with an error for a missing file, like gofmt for a file
+        // that it cannot parse, and prints the reason on standard error.
+        let spec = FormatterSpec {
+            language: "Go".to_string(),
+            binary: "ls".to_string(),
+            format_args: vec![],
+            check_args: vec!["no-such-file".to_string()],
+            check_stdout_means_dirty: true,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let run = run_formatter_check(&spec, dir.path());
+        assert_eq!(run.status, "error");
+        assert!(run.reason.unwrap().contains("no-such-file"));
     }
 
     #[test]

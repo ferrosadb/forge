@@ -1,0 +1,16 @@
+{
+  "runner": "pytest",
+  "passed": 1,
+  "failed": 1,
+  "skipped": 0,
+...
+  "failures": [
+    {
+      "test": "test_discount_is_a_percentage",
+      "file": "tests/test_pricing.py",
+      "line": null,
+      "message": "assert 190 == 180"
+    }
+  ]
+...
+}

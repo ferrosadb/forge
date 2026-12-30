@@ -1,0 +1,15 @@
+{
+  "path": ".",
+  "files_scanned": 2,
+  "findings": [
+    {
+      "kind": "TODO",
+      "file": "./pricing.py",
+      "line": 21,
+      "text": "refuse a percent above 100",
+...
+      "author": "demo@example.com",
+...
+  "actionable_count": 1,
+...
+}

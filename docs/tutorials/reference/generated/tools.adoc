@@ -1,0 +1,248 @@
+=== In every project
+
+[cols="1,3",options="header"]
+|===
+| Tool | What it does
+
+| `frg_code_explore`
+| Explore a symbol in the configured Ferrosa snapshot
+
+| `frg_detect`
+| Detect project type, languages, frameworks, and matching skills for a directory
+
+| `frg_summary`
+| Get a comprehensive project structure overview including file counts by language, lines of code, module organization, and dependency information
+
+| `frg_find`
+| Find the file and line where a function, module, class, struct, or type is defined across all source files in a project
+
+| `frg_outline`
+| Extract all function signatures, struct/class definitions, type aliases, and module structure from a single source file — without function bodies
+
+| `frg_deps`
+| Build a per-module dependency map showing imports, uses, and aliases between source files in a project
+
+| `frg_digest`
+| Produce a token-efficient structural summary of source code — function signatures, type definitions, imports, and module layout — without including function bodies
+
+| `frg_excerpt`
+| Extract the complete source code of a single symbol (function, struct, enum, class, or method) from a file by name
+
+| `frg_smells`
+| Scan source files for code smells: functions exceeding 60 lines, high cyclomatic complexity (CC >= 15), deep nesting (> 4 levels), and excessive parameters (> 5)
+
+| `frg_complexity`
+| Rank Rust functions by cognitive complexity (SonarSource) to find refactoring targets
+
+| `frg_format`
+| Auto-detect the project language and run the appropriate code formatter (rustfmt, black/ruff, mix format, gofmt, prettier, clang-format)
+
+| `frg_merge`
+| Analyze whether two git branches can merge cleanly without actually performing the merge
+
+| `frg_dotnet`
+| Run .NET/C# commands with structured JSON output
+
+| `frg_gitlog`
+| Get structured git repository information as JSON
+
+| `frg_version`
+| Return the installed frg version number
+
+| `frg_tests`
+| Parse raw test runner output from any major framework (cargo test, pytest, jest/vitest, go test, mix test) into structured JSON with pass/fail/skip counts and per-failure details
+
+| `frg_logs`
+| Extract actionable errors and warnings from verbose build logs, stripping noise and keeping only diagnostics with surrounding context lines
+
+| `frg_diff`
+| Filter and reduce git diff output by skipping noise files (lock files, generated code, vendor directories), collapsing large hunks that exceed a line threshold, and optionally returning stats only
+
+| `frg_lint`
+| Deduplicate and group lint warnings by rule ID, collapsing repetitive instances into a count + representative example for each rule
+
+| `frg_watch`
+| Analyze log output for stalls (repeated lines indicating a hang), errors, resource warnings (OOM, disk full), and overall completion status
+
+| `frg_coverage`
+| Validate that test coverage meets baseline requirements and that high-complexity code has proportionally higher coverage
+
+| `frg_docs`
+| Scan source files for public API documentation coverage, reporting undocumented functions, structs, classes, and modules
+
+| `frg_concurrency`
+| Scan source code for concurrency and distributed systems patterns, identifying uses of locks, mutexes, channels, consensus protocols, replication strategies, transaction handling, and failure recovery mechanisms
+
+| `frg_materialize`
+| Find likely unbounded materialization in disk/storage/query I/O paths: whole-file reads, query rows_or_empty/ALLOW FILTERING result materialization, collect() in read paths, growing Vecs, and map-of-Vec grouping
+
+| `frg_dsm`
+| Analyze codebase architecture using Design Structure Matrix (DSM) methodology — extract module dependencies, detect dependency cycles, cluster tightly-coupled modules, compute coupling/cohesion metrics, and generate refactoring suggestions
+
+| `frg_dead_code`
+| Find dead code (unreachable declarations) via BFS reachability from entry points (main functions, test functions, FFI/WASM exports, constructors)
+
+| `frg_ingest`
+| Publish source projects to the configured Ferrosa code index for frg_code_explore
+
+| `frg_ingest_url`
+| Fetch a web page and ingest its structure and key concepts into a knowledge graph
+
+| `frg_fetch`
+| Fetch a web page through Forge's trusted HTTP path and return compact read-only text, sections, and links
+
+| `frg_web`
+| Search for URLs using a trusted user-configured SearXNG backend
+
+| `frg_ingest_paper`
+| Ingest an academic paper into a knowledge graph
+
+| `frg_corpus`
+| Ingest corpus distillation markdown files (or a directory of them) into a knowledge graph
+
+| `frg_task_create`
+| Create a new task in the forge task board
+
+| `frg_task_update`
+| Update fields of an existing task — status, priority, assignee, body, summary, result
+
+| `frg_task`
+| Get one task by ID with its full body, its parent and child links, and its most recent comments
+
+| `frg_tasks`
+| List tasks, MOST IMPORTANT FIRST (priority desc, then newest)
+
+| `frg_link`
+| Create a parent→child relationship between two tasks, so the child is tracked as part of the parent's work
+
+| `frg_unlink`
+| Remove the parent→child relationship between two tasks when the child no longer belongs to that parent — it was moved, split out, or should stand on its own
+
+| `frg_comment`
+| Add a comment to a task
+
+| `frg_board`
+| Return the kanban board with tasks grouped into columns: triage, ready, in_progress, blocked, complete
+
+| `frg_sheet_auth`
+| Authorize a sheet-sync alias (matching `.forge/sheets/<alias>.toml`) for later sheet_pull/sheet_push calls
+
+| `frg_sheet_pull`
+| Pull open rows from a mapped Google Sheet into the forge task board: creates a task for each new sheet row and updates existing tasks whose sheet row changed, per the alias's `.forge/sheets/<alias>.toml` mapping
+
+| `frg_sheet_push`
+| Write a task's status/fix-version/resolution-notes back to its mapped Google Sheet row, per the alias's `.forge/sheets/<alias>.toml` mapping
+
+| `frg_skills`
+| Bulk ingest a research/skills SKILL.md catalog into ferrosa-memory
+
+| `frg_mermaid`
+| Validate Mermaid diagram syntax
+
+| `frg_checklist`
+| Persistent workflow checklist state, including bounded attempts, typed waiting gates, atomic reviews, and explainable scoring
+
+| `frg_todos`
+| Extract a structured TODO/FIXME/HACK/XXX/BUG inventory from a source tree, optionally attributed via git blame
+
+| `frg_probe`
+| Probe a live MCP draft HTTP endpoint for Ferrosa Memory's documented supported subset
+
+| `frg_secrets`
+| Scan a directory for leaked API keys, AWS/GCP credentials, GitHub/Slack/Stripe tokens, JWTs, private key headers, and password assignments
+
+| `frg_deps_audit`
+| Audit dependency lockfiles for known-vulnerable versions
+
+| `frg_threats`
+| Scan source code for STRIDE attack patterns: spoofing (missing auth, unverified JWT), tampering (SQL concatenation, eval, shell=True), repudiation (unaudited mutations), information_disclosure (stack traces in responses, hardcoded tokens), denial_of_service (unbounded loops, catastrophic regex, missing rate limits), elevation_of_privilege (string role checks, pickle.loads)
+
+| `frg_fail_loud`
+| AST-backed scan for code that violates fail-loud behavior: swallowed errors, Err/exception paths converted into success/default data, runtime mock/fake/sample data leaks, and TODO/stub functions that return plausible fake values
+
+| `frg_schema`
+| Diff two SQL, CQL, or Cypher schemas to identify breaking migrations: dropped tables/columns, narrowed types, added NOT NULL, partition/clustering key changes, removed node labels or relationship types
+
+| `frg_api_diff`
+| Diff the public API surface between two source files or directory trees
+
+| `frg_aliases`
+| Returns the tool alias map for resolving common tool name mismatches (e.g., 'Edit' → 'foundry.edit_file', 'Bash' → 'foundry.execute_command')
+
+| `frg_glob`
+| Find files matching a glob pattern and return structured metadata (path, lines, bytes, modified time, is_generated)
+
+| `frg_grep`
+| Search file contents and return bounded structured matches (file, line, text) — the content-search counterpart to find_definition (declaration lookup only) and glob (file discovery)
+
+| `frg_list`
+| Return the list of available forge MCP tools with their names, descriptions, and tier visibility
+|===
+
+=== For the language of the project
+
+[cols="1,2,3",options="header"]
+|===
+| Project | Tool | Values of its `command` argument
+
+| Rust
+| `frg_cargo`
+| `build`, `check`, `test`, `clippy`, `fmt_check`
+
+| Rust
+| `frg_clippy`
+| none
+
+| Go
+| `frg_go_tools`
+| `build`, `test`, `vet`, `fmt_check`, `mod_tidy`
+
+| Node.js
+| `frg_npm_tools`
+| `test`, `typecheck`, `lint`, `format_check`, `deps`, `build`, `audit`
+
+| Python
+| `frg_python_tools`
+| `test`, `lint`, `format_check`, `deps`, `typecheck`
+
+| Elixir
+| `frg_mix_compile`
+| none
+
+| Elixir
+| `frg_mix_test`
+| none
+
+| Elixir
+| `frg_mix_format_check`
+| none
+
+| Elixir
+| `frg_mix_deps`
+| none
+|===
+
+=== On request
+
+[cols="1,3",options="header"]
+|===
+| Tool | What it does
+
+| `frg_code_duplicates`
+| Find exact and similar functions in the current Forge snapshot
+
+| `frg_code_index`
+| Explicitly index definitions and call sites under the Forge working directory into configured Ferrosa
+
+| `frg_code_callers`
+| Find possible direct callers of a symbol with call sites
+
+| `frg_code_callees`
+| Find calls made by a function, with call sites
+
+| `frg_code_impact`
+| Trace possible upstream callers by breadth, with call sites
+
+| `frg_code_path`
+| Find a candidate call path from symbol to target
+|===

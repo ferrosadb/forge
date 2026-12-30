@@ -1,0 +1,2 @@
+{"name":"apply_discount","kind":"definition","site":{"symbol":"fn","file":"pricing.py","line":19,"qualified":"apply_discount"}}
+{"name":"apply_discount","kind":"caller","site":{"symbol":"test_discount_is_a_percentage","file":"tests/test_pricing.py","line":12,"qualified":"test_discount_is_a_percentage"}}

@@ -1,6 +1,6 @@
 name: Security
 
-# Supply-chain and secret gates, the same set ferrosa-coordinator runs.
+# Supply-chain and secret gates.
 #
 # Where these jobs run: GitHub-hosted runners, like the rest of this repo's
 # CI, and deliberately so. Forge is PUBLIC, so a pull request from a fork runs

@@ -1,0 +1,2 @@
+{"file":"pricing.py","language":"Python","cyclomatic":6,"cognitive":1,"partial":false,"coverage":null}
+{"file":"tests/test_pricing.py","language":"Python","cyclomatic":2,"cognitive":0,"partial":false,"coverage":null}

@@ -7,6 +7,8 @@ test, lint, search, and project-analysis output into compact structured JSON.
 We welcome contributions of all sizes — bug reports, documentation, new
 wrappers, parser improvements, MCP compatibility fixes, and better diagnostics.
 
+Our tests do not run the commands on this page.
+
 ## Code of Conduct
 
 This project follows the [Contributor Covenant 2.1](CODE_OF_CONDUCT.md).
@@ -26,6 +28,29 @@ Participation is conditioned on adherence to its terms.
 git clone https://github.com/ferrosadb/forge.git
 cd forge
 cargo build --workspace
+```
+
+### Install from Source
+
+This needs Rust, from [rustup.rs](https://rustup.rs). On macOS it also needs
+Apple's command line developer tools; the first `git` command offers to install
+them. In the folder that you cloned:
+
+```bash
+cargo install --path crates/cli --locked
+```
+
+This puts `frg` in `~/.cargo/bin`. `cargo uninstall forge` removes it.
+
+### Changing the Documentation
+
+The pages in `docs/tutorials` are tested: CI runs the commands in them and
+compares the output with the files next to the page. Read
+[`scripts/docs/README.md`](scripts/docs/README.md) before you change one. Check
+the format, which runs no command from a page, with:
+
+```bash
+python3 scripts/docs/doc_blocks.py check docs/tutorials --readme README.md
 ```
 
 ### Running the Test Suite

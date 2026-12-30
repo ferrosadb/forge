@@ -1,0 +1,17 @@
+{
+  "dialect": "sql",
+  "changes": [
+    {
+      "kind": "column_dropped",
+      "table": "orders",
+      "detail": "Column note dropped",
+      "severity": "breaking"
+    }
+  ],
+  "summary": {
+    "breaking": 1,
+    "minor": 0,
+    "patch": 0
+  },
+  "suggested_bump": "major"
+}

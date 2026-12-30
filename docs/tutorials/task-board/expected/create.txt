@@ -1,0 +1,10 @@
+{
+  "task_id": "t_00000001",
+  "title": "Refuse a discount above 100 percent",
+  "body": "apply_discount accepts any number",
+  "status": "triage",
+  "assignee": null,
+  "reviewer": null,
+  "priority": 60,
+...
+}

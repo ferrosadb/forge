@@ -1,0 +1,346 @@
+= Run, search and check code with Forge
+:page-id: everyday-tools
+:requires: getting-started
+
+This page uses Forge on a small Python project.
+You make the project, find a bug with a test, fix it, look around in the code, and check the change before you commit it.
+
+An agent that is connected to Forge can do each of these steps with an MCP tool.
+The xref:../reference/reference.adoc[reference page] lists the tools.
+
+== What you need
+
+* `frg`, from xref:../getting-started/getting-started.adoc[Install Forge and connect an agent].
+* `git`.
+* Python 3 with the `venv` module. On Ubuntu and Debian, `sudo apt-get install python3-venv` adds it.
+
+If this is a new terminal and it does not find `frg`, set the search path:
+
+[source,bash]
+----
+include::steps.sh[tag=path]
+----
+
+== Make the sample project
+
+Paste this block.
+It writes a module with a mistake in `apply_discount`, two tests, and a `.gitignore` file:
+
+[source,bash]
+----
+include::steps.sh[tag=project]
+----
+
+Save it as the first commit, so that later steps can show what changed:
+
+[source,bash]
+----
+include::steps.sh[tag=commit]
+----
+
+Install the test runner in a virtual environment inside the project:
+
+[source,bash]
+----
+include::steps.sh[tag=pytest]
+----
+
+== Run the tests
+
+Put `frg run --` in front of the test command:
+
+[source,bash,expect-exit=1]
+----
+include::steps.sh[tag=test-fails]
+----
+
+.You should see
+[.output]
+----
+include::expected/test-fails.txt[]
+----
+
+The result has the number of tests and one entry for each failure.
+The pages of passing tests and tracebacks that a large project prints are left out.
+
+`frg run` chooses how to shorten the output from the command:
+
+[cols="1,2"]
+|===
+| Command | What you get
+
+| Test runners: `cargo test`, `pytest`, `jest`, `vitest`, `go test`, `mix test`, `swift test`, `dotnet test`
+| Number of passed, failed and skipped tests, and the failures
+
+| Linters: `clippy`, `ruff`, `eslint`, `biome`, `golangci-lint`, `mypy`
+| Warnings grouped by rule
+
+| `git diff`
+| The change without lock files and generated files, and with very large parts cut down
+
+| Everything else, such as `cargo build` and `make`
+| Errors and warnings with the lines around them
+|===
+
+If the short form would be longer than the original, you get the original.
+`frg run --list-filters` prints the full list of patterns.
+
+The short form can leave out something you need, for example an error message in a format that Forge does not know.
+With `--tee`, as above, Forge saves the complete output when the command fails.
+The status line then ends in `raw=` and the path of that file.
+
+NOTE: `frg run` prints nothing until the command has ended.
+Do not use it for a program that keeps running, such as a development server.
+
+== Fix the bug
+
+The test shows that a discount of 10 percent on 200 gave 190.
+The function subtracts the number instead of the percentage.
+This changes the one line:
+
+[source,bash]
+----
+include::steps.sh[tag=fix]
+----
+
+Run the tests again:
+
+[source,bash]
+----
+include::steps.sh[tag=test-passes]
+----
+
+.You should see
+[.output]
+----
+include::expected/test-passes.txt[]
+----
+
+== Find your way around the code
+
+List files by name.
+The pattern is in quotes so that the shell does not expand it:
+
+[source,bash]
+----
+include::steps.sh[tag=glob]
+----
+
+.You should see
+[.output]
+----
+include::expected/glob.txt[]
+----
+
+Search the contents of the files in a folder.
+Forge skips what `.gitignore` excludes and limits the size of the result:
+
+[source,bash]
+----
+include::steps.sh[tag=grep]
+----
+
+.You should see
+[.output]
+----
+include::expected/grep.txt[]
+----
+
+See what a file defines without reading all of it:
+
+[source,bash]
+----
+include::steps.sh[tag=outline]
+----
+
+.You should see
+[.output]
+----
+include::expected/outline.txt[]
+----
+
+Read one function:
+
+[source,bash]
+----
+include::steps.sh[tag=excerpt]
+----
+
+.You should see
+[.output]
+----
+include::expected/excerpt.txt[]
+----
+
+Find where a function is defined when you do not know the file:
+
+[source,bash]
+----
+include::steps.sh[tag=lookup]
+----
+
+.You should see
+[.output]
+----
+include::expected/lookup.txt[]
+----
+
+== Check a change before you commit it
+
+Look at the change itself:
+
+[source,bash]
+----
+include::steps.sh[tag=diff]
+----
+
+.You should see
+[.output]
+----
+include::expected/diff.txt[]
+----
+
+List the notes that were left in the code, with the author and the age of each:
+
+[source,bash]
+----
+include::steps.sh[tag=todos]
+----
+
+.You should see
+[.output]
+----
+include::expected/todos.txt[]
+----
+
+Find code that hides errors.
+Here `load_rate` catches every error and returns nothing, so the caller never learns that the file is missing:
+
+[source,bash]
+----
+include::steps.sh[tag=fail-loud]
+----
+
+.You should see
+[.output]
+----
+include::expected/fail-loud.txt[]
+----
+
+Look for passwords, keys and tokens:
+
+[source,bash]
+----
+include::steps.sh[tag=secrets]
+----
+
+.You should see
+[.output]
+----
+include::expected/secrets.txt[]
+----
+
+An empty `findings` list means that no known pattern matched.
+`files_scanned` tells you whether the scan covered what you expected.
+
+Compare the packages in your lock files with a list of versions that are known to be bad.
+The list is part of `frg`, so this works without a network, and it only knows what was known when that `frg` was built:
+
+[source,bash]
+----
+include::steps.sh[tag=deps]
+----
+
+.You should see
+[.output]
+----
+include::expected/deps.txt[]
+----
+
+Compare two versions of a database schema and see whether the change can break something.
+This works for SQL, CQL and Cypher:
+
+[source,bash]
+----
+include::steps.sh[tag=schema]
+----
+
+.You should see
+[.output]
+----
+include::expected/schema.txt[]
+----
+
+== Use the results in a script
+
+Exit codes tell you whether the command worked, not whether it found something:
+
+[cols="1,2"]
+|===
+| Exit code | Meaning
+
+| The code of your command
+| `frg run` always passes it on
+
+| 0
+| The scan or search finished. It can still have findings, so read the result
+
+| 1
+| Forge could not do what you asked. The message starts with `Error:`
+
+| 2
+| The command line was wrong
+|===
+
+`frg format-fix --check` is an exception: it ends with exit code 1 when a file is not formatted.
+Version 0.22.0-nightly and older end with 0 in that case.
+
+To stop a script when there is a finding, test the JSON.
+This ends with exit code 1, because dropping the column is a breaking change:
+
+[source,bash,expect-exit=1]
+----
+include::steps.sh[tag=gate]
+----
+
+== Other checks
+
+[cols="1,2"]
+|===
+| Command | What it finds
+
+| `frg digest`
+| The structure of a file or a whole folder in a short text
+
+| `frg smell-detect`
+| Long functions, deep nesting and long parameter lists
+
+| `frg cognitive-complexity`
+| The Rust functions that are hardest to read
+
+| `frg threat-scan`
+| Code patterns that are often a security problem
+
+| `frg concurrency-scan`
+| Locks, channels and other places where threads meet
+
+| `frg doc-coverage`
+| Public functions and types without documentation
+
+| `frg api-diff`
+| Changes to the public functions of a file or folder
+
+| `frg dsm analyze`
+| Modules that depend on each other in a circle
+
+| `frg merge-check`
+| Conflicts between two branches, without merging them
+|===
+
+`frg help COMMAND` shows the options of each command.
+The xref:../reference/reference.adoc[reference page] lists all commands.
+
+== What next
+
+* xref:../task-board/task-board.adoc[Track work with checklists and the task board]
+* xref:../code-index/code-index.adoc[Index code and find callers]

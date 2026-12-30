@@ -7,9 +7,10 @@
 //! substring matches, patterns containing regex metacharacters (`.*`, `\`,
 //! `[`) are compiled as `Regex`.
 
+use anyhow::Context;
 use regex::Regex;
 use serde::Deserialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A single filter rule as deserialized from TOML.
 #[derive(Debug, Clone, Deserialize)]
@@ -31,16 +32,19 @@ pub enum CompiledPattern {
 impl CompiledPattern {
     /// Compile a pattern string. If it contains regex metacharacters,
     /// compile as regex; otherwise store as a lowercase literal.
-    fn compile(pattern: &str) -> Self {
+    fn compile(pattern: &str) -> anyhow::Result<Self> {
         let lower = pattern.to_lowercase();
         if lower.contains(".*") || lower.contains('\\') || lower.contains('[') {
-            match Regex::new(&lower) {
-                Ok(re) => CompiledPattern::Regex(re),
-                Err(_) => CompiledPattern::Literal(lower),
-            }
+            let regex =
+                Regex::new(&lower).with_context(|| format!("invalid pattern {pattern:?}"))?;
+            Ok(CompiledPattern::Regex(regex))
         } else {
-            CompiledPattern::Literal(lower)
+            Ok(CompiledPattern::Literal(lower))
         }
+    }
+
+    fn compile_all(patterns: &[String]) -> anyhow::Result<Vec<Self>> {
+        patterns.iter().map(|p| Self::compile(p)).collect()
     }
 
     /// Test whether this pattern matches the given (already-lowercased) command.
@@ -133,72 +137,62 @@ name = "log-distill"
 
 impl FilterRegistry {
     /// Compile a list of TOML `FilterRule`s into `CompiledRule`s.
-    fn compile_rules(rules: Vec<FilterRule>) -> Vec<CompiledRule> {
+    fn compile_rules(rules: Vec<FilterRule>) -> anyhow::Result<Vec<CompiledRule>> {
         rules
             .into_iter()
-            .map(|r| CompiledRule {
-                name: r.name,
-                excludes: r
-                    .exclude
-                    .iter()
-                    .map(|p| CompiledPattern::compile(p))
-                    .collect(),
-                patterns: r
-                    .patterns
-                    .iter()
-                    .map(|p| CompiledPattern::compile(p))
-                    .collect(),
-                pattern_sources: r.patterns,
+            .map(|r| {
+                Ok(CompiledRule {
+                    excludes: CompiledPattern::compile_all(&r.exclude)?,
+                    patterns: CompiledPattern::compile_all(&r.patterns)?,
+                    name: r.name,
+                    pattern_sources: r.patterns,
+                })
             })
             .collect()
     }
 
-    /// Load the filter registry: try user file, fall back to builtins.
+    /// Load the built-in rules and, before them, the user's `filters.toml`.
     /// Patterns are pre-compiled at load time.
-    pub fn load() -> Self {
-        let user_path = Self::user_config_path();
+    ///
+    /// # Errors
+    /// A user file that cannot be read, parsed or compiled is an error that
+    /// names the file. Going on without it would ignore the user's rules
+    /// without a word.
+    pub fn load() -> anyhow::Result<Self> {
+        Self::load_from(Self::user_config_path().as_deref())
+    }
 
-        // Try to load and merge user config
-        if let Some(ref path) = user_path {
-            if path.exists() {
-                if let Ok(content) = std::fs::read_to_string(path) {
-                    if let Ok(user_config) = toml::from_str::<FilterConfig>(&content) {
-                        let builtin_config: FilterConfig =
-                            toml::from_str(BUILTIN_FILTERS).expect("builtin TOML is valid");
+    fn load_from(user_path: Option<&Path>) -> anyhow::Result<Self> {
+        let builtin: FilterConfig =
+            toml::from_str(BUILTIN_FILTERS).context("the built-in filters are not valid")?;
+        let mut rules = Self::compile_rules(builtin.filter)?;
+        let mut fallback = builtin.fallback;
+        let mut source = FilterSource::Builtin;
 
-                        // User rules come first (higher priority), then builtins
-                        let mut rules = user_config.filter;
-                        rules.extend(builtin_config.filter);
-
-                        let fallback = user_config
-                            .fallback
-                            .or(builtin_config.fallback)
-                            .map(|f| f.name)
-                            .unwrap_or_else(|| "log-distill".to_string());
-
-                        return Self {
-                            rules: Self::compile_rules(rules),
-                            fallback,
-                            source: FilterSource::Merged {
-                                user_file: path.clone(),
-                            },
-                        };
-                    }
-                }
-            }
+        if let Some(path) = user_path.filter(|path| path.exists()) {
+            let user = Self::read_user_file(path)
+                .with_context(|| format!("cannot use the filter file {}", path.display()))?;
+            // User rules come first, so they win over the built-in ones.
+            rules.splice(
+                0..0,
+                Self::compile_rules(user.filter)
+                    .with_context(|| format!("cannot use the filter file {}", path.display()))?,
+            );
+            fallback = user.fallback.or(fallback);
+            source = FilterSource::Merged {
+                user_file: path.to_path_buf(),
+            };
         }
 
-        // Fall back to builtins only
-        let config: FilterConfig = toml::from_str(BUILTIN_FILTERS).expect("builtin TOML is valid");
+        Ok(Self {
+            rules,
+            fallback: fallback.map_or_else(|| "log-distill".to_string(), |f| f.name),
+            source,
+        })
+    }
 
-        Self {
-            rules: Self::compile_rules(config.filter),
-            fallback: config
-                .fallback
-                .map(|f| f.name)
-                .unwrap_or_else(|| "log-distill".to_string()),
-            source: FilterSource::Builtin,
-        }
+    fn read_user_file(path: &Path) -> anyhow::Result<FilterConfig> {
+        Ok(toml::from_str(&std::fs::read_to_string(path)?)?)
     }
 
     /// Output-truncating commands that make specialized filter output useless.
@@ -395,14 +389,48 @@ mod tests {
 
     #[test]
     fn builtin_loads() {
-        let reg = FilterRegistry::load();
+        let reg = FilterRegistry::load_from(None).unwrap();
         assert!(!reg.rules.is_empty());
         assert_eq!(reg.fallback, "log-distill");
     }
 
+    fn load_user_file(content: &str) -> anyhow::Result<FilterRegistry> {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("filters.toml");
+        std::fs::write(&path, content).unwrap();
+        FilterRegistry::load_from(Some(&path))
+    }
+
+    #[test]
+    fn user_rules_come_before_the_builtin_ones() {
+        let reg =
+            load_user_file("[[filter]]\nname = \"test-summary\"\npatterns = [\"cargo build\"]\n")
+                .unwrap();
+        assert_eq!(reg.detect("cargo build"), "test-summary");
+        assert_eq!(reg.detect("cargo clippy"), "lint-dedup");
+        assert_eq!(reg.fallback, "log-distill");
+    }
+
+    #[test]
+    fn a_user_file_that_is_not_toml_is_an_error_that_names_it() {
+        let error = load_user_file("[[filter]\nname = ").unwrap_err();
+        assert!(error.to_string().contains("filters.toml"), "{error:#}");
+    }
+
+    #[test]
+    fn an_invalid_pattern_in_a_user_file_is_an_error_that_shows_it() {
+        let error =
+            load_user_file("[[filter]]\nname = \"x\"\npatterns = [\"make [\"]\n").unwrap_err();
+        let text = format!("{error:#}");
+        assert!(
+            text.contains("filters.toml") && text.contains("make ["),
+            "{text}"
+        );
+    }
+
     #[test]
     fn detect_test_runners() {
-        let reg = FilterRegistry::load();
+        let reg = FilterRegistry::load_from(None).unwrap();
         assert_eq!(reg.detect("cargo test --release"), "test-summary");
         assert_eq!(reg.detect("pytest -x tests/"), "test-summary");
         assert_eq!(reg.detect("mix test --trace"), "test-summary");
@@ -411,27 +439,27 @@ mod tests {
 
     #[test]
     fn detect_linters() {
-        let reg = FilterRegistry::load();
+        let reg = FilterRegistry::load_from(None).unwrap();
         assert_eq!(reg.detect("cargo clippy --all-targets"), "lint-dedup");
         assert_eq!(reg.detect("ruff check src/"), "lint-dedup");
     }
 
     #[test]
     fn detect_diff() {
-        let reg = FilterRegistry::load();
+        let reg = FilterRegistry::load_from(None).unwrap();
         assert_eq!(reg.detect("git diff --staged"), "diff-filter");
     }
 
     #[test]
     fn detect_builds() {
-        let reg = FilterRegistry::load();
+        let reg = FilterRegistry::load_from(None).unwrap();
         assert_eq!(reg.detect("cargo build"), "log-distill");
         assert_eq!(reg.detect("npm run build"), "log-distill");
     }
 
     #[test]
     fn detect_unknown_falls_back() {
-        let reg = FilterRegistry::load();
+        let reg = FilterRegistry::load_from(None).unwrap();
         assert_eq!(reg.detect("some random command"), "log-distill");
     }
 
@@ -465,7 +493,7 @@ mod tests {
 
     #[test]
     fn detect_no_false_positive_in_quoted_args() {
-        let reg = FilterRegistry::load();
+        let reg = FilterRegistry::load_from(None).unwrap();
         // "cargo test" inside a commit message should NOT trigger test-summary
         assert_eq!(
             reg.detect(r#"git commit -m "fix cargo test timeout""#),
@@ -480,7 +508,7 @@ mod tests {
 
     #[test]
     fn detect_piped_through_truncator_uses_fallback() {
-        let reg = FilterRegistry::load();
+        let reg = FilterRegistry::load_from(None).unwrap();
         // Piped through grep/tail → fallback, because output is truncated
         assert_eq!(reg.detect("cargo test 2>&1 | grep passed"), "log-distill");
         assert_eq!(reg.detect("mix test --trace | tail -20"), "log-distill");
@@ -489,21 +517,21 @@ mod tests {
 
     #[test]
     fn detect_piped_through_non_truncator_keeps_filter() {
-        let reg = FilterRegistry::load();
+        let reg = FilterRegistry::load_from(None).unwrap();
         // Piped through tee or cat → not a truncator, keep specialized filter
         assert_eq!(reg.detect("cargo test 2>&1 | tee log.txt"), "test-summary");
     }
 
     #[test]
     fn detect_regex_pattern_works() {
-        let reg = FilterRegistry::load();
+        let reg = FilterRegistry::load_from(None).unwrap();
         // "elixir.*test" pattern should match as regex
         assert_eq!(reg.detect("elixir some_test.exs"), "test-summary");
     }
 
     #[test]
     fn detect_chain_uses_last_segment() {
-        let reg = FilterRegistry::load();
+        let reg = FilterRegistry::load_from(None).unwrap();
         // Last command in chain is what matters
         assert_eq!(
             reg.detect("cargo fmt && cargo test --release"),
@@ -515,13 +543,13 @@ mod tests {
 
     #[test]
     fn detect_chain_with_semicolons() {
-        let reg = FilterRegistry::load();
+        let reg = FilterRegistry::load_from(None).unwrap();
         assert_eq!(reg.detect("cd /tmp; cargo test"), "test-summary");
     }
 
     #[test]
     fn detect_chain_respects_quotes() {
-        let reg = FilterRegistry::load();
+        let reg = FilterRegistry::load_from(None).unwrap();
         // && inside quotes is NOT a chain separator
         assert_eq!(
             reg.detect(r#"git commit -m "foo && bar"; cargo test"#),
@@ -531,7 +559,7 @@ mod tests {
 
     #[test]
     fn detect_chain_piped_through_truncator() {
-        let reg = FilterRegistry::load();
+        let reg = FilterRegistry::load_from(None).unwrap();
         // Last segment is cargo test, but output is piped through grep
         assert_eq!(
             reg.detect("cargo fmt && cargo test 2>&1 | grep passed"),
@@ -541,7 +569,7 @@ mod tests {
 
     #[test]
     fn detect_test_no_run_excluded() {
-        let reg = FilterRegistry::load();
+        let reg = FilterRegistry::load_from(None).unwrap();
         // --no-run compiles but doesn't run tests — no test output to parse
         assert_eq!(reg.detect("cargo test --no-run"), "log-distill");
         assert_eq!(
@@ -552,7 +580,7 @@ mod tests {
 
     #[test]
     fn detect_test_list_excluded() {
-        let reg = FilterRegistry::load();
+        let reg = FilterRegistry::load_from(None).unwrap();
         // --list enumerates tests without running them
         assert_eq!(reg.detect("cargo test -- --list"), "log-distill");
         assert_eq!(
@@ -563,7 +591,7 @@ mod tests {
 
     #[test]
     fn detect_test_normal_not_excluded() {
-        let reg = FilterRegistry::load();
+        let reg = FilterRegistry::load_from(None).unwrap();
         // Normal test commands still match test-summary
         assert_eq!(reg.detect("cargo test"), "test-summary");
         assert_eq!(reg.detect("cargo test -p my-crate"), "test-summary");
@@ -572,7 +600,7 @@ mod tests {
 
     #[test]
     fn list_returns_all_rules() {
-        let reg = FilterRegistry::load();
+        let reg = FilterRegistry::load_from(None).unwrap();
         let list = reg.list();
         let names: Vec<&str> = list.iter().map(|f| f.name.as_str()).collect();
         assert!(names.contains(&"test-summary"));

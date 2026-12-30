@@ -1,0 +1,19 @@
+{
+  "pattern": "apply_discount",
+  "path": "tests",
+  "files_scanned": 1,
+  "total_matches": 2,
+  "matches": [
+    {
+      "file": "test_pricing.py",
+      "line": 1,
+      "text": "from pricing import Cart, apply_discount"
+    },
+    {
+      "file": "test_pricing.py",
+      "line": 12,
+      "text": "    assert apply_discount(200, 10) == 180"
+    }
+  ],
+...
+}
